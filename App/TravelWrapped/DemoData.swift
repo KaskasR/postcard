@@ -26,8 +26,8 @@ enum DemoData {
         func date(_ m: Int, _ d: Int, _ h: Int = 12) -> Date {
             cal.date(from: DateComponents(year: year, month: m, day: d, hour: h))!
         }
-        func add(_ c: Coordinate, _ t: Date, altitude: Double? = nil, speed: Double? = nil) {
-            points.append(PhotoPoint(id: "demo\(points.count)", date: t, coordinate: c, altitude: altitude, speed: speed,
+        func add(_ c: Coordinate, _ t: Date, altitude: Double? = nil, speed: Double? = nil, label: String = "On the way") {
+            points.append(PhotoPoint(id: "demo\(points.count)|\(label)", date: t, coordinate: c, altitude: altitude, speed: speed,
                                      cameraMake: "Apple", cameraModel: "iPhone 16 Pro"))
         }
         func stay(_ city: City, _ from: (Int, Int), _ to: (Int, Int)) {
@@ -35,7 +35,8 @@ enum DemoData {
             while day <= date(to.0, to.1) {
                 for k in 0..<3 {
                     let j = Double((points.count * 37) % 20) / 1000.0
-                    add(Coordinate(city.c.latitude + j, city.c.longitude - j), cal.date(byAdding: .hour, value: -3 + k * 4, to: day)!)
+                    add(Coordinate(city.c.latitude + j, city.c.longitude - j), cal.date(byAdding: .hour, value: -3 + k * 4, to: day)!,
+                        label: city.name.city ?? "")
                 }
                 day = cal.date(byAdding: .day, value: 1, to: day)!
             }

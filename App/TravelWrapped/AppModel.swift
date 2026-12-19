@@ -1,48 +1,96 @@
 import Foundation
 import Observation
+import SwiftUI
 import TripCore
 
 @MainActor
 @Observable
 final class AppModel {
     enum Phase: Equatable {
-        case welcome
-        case scanning(String)
+        case onboarding
+        case scanning(String, Double?)
         case denied
         case limited
         case empty
-        case review
-        case wrapped
+        case ready
     }
 
-    var phase: Phase = .welcome
+    enum Tab: Hashable { case home, explore, trips, passport, settings }
+
+    var phase: Phase = .onboarding
+    var tab: Tab = .home
     var year = Calendar.current.component(.year, from: Date())
+    var isDemo = false
+    /// Shows the review sheet (photos that may not be yours).
+    var showReview = false
+    var showReel = false
+
     private(set) var timeline: TravelTimeline?
+    private(set) var routes: [Int: [Coordinate]] = [:]
     private(set) var names: [Int: PlaceName] = [:]
     private var points: [PhotoPoint] = []
-    private(set) var rejected: Set<Int> = []
-    private var rejectedPhotos: Set<String> = []
-    private(set) var confirmed: Set<Int> = []
+    private(set) var rejectedPhotos: Set<String> = []
+    private(set) var confirmedPhotos: Set<String> = []
 
     private let scanner = PhotoScanner()
     private let namer = PlaceNamer()
-    private let engine = TripEngine()
 
-    var reviewQueue: [Visit] {
-        timeline?.visits.filter { $0.needsReview && !confirmed.contains($0.id) && !rejected.contains($0.id) } ?? []
+    /// Local-area radius (km): stays within it count as home. Settings slider.
+    var homeRadiusKm: Double = UserDefaults.standard.object(forKey: "homeRadiusKm") as? Double ?? 200 {
+        didSet { UserDefaults.standard.set(homeRadiusKm, forKey: "homeRadiusKm") }
     }
 
-    var story: Story? { timeline.map { Story(timeline: $0, year: year) } }
+    var engine: TripEngine {
+        var e = TripEngine()
+        e.config.homeRadiusKm = homeRadiusKm
+        return e
+    }
+
+    init() {
+        if let saved = Self.loadSaved() {
+            points = saved.points; year = saved.year
+            rejectedPhotos = saved.rejected; confirmedPhotos = saved.confirmed
+            phase = .ready
+            Task { await reanalyze() }
+        }
+    }
+
+    // MARK: Derived
+
+    var reviewQueue: [Visit] {
+        timeline?.visits.filter { v in
+            v.needsReview && !v.photoIDs.allSatisfy { confirmedPhotos.contains($0) }
+        } ?? []
+    }
+
+    var story: Story? { timeline.map { Story(timeline: $0, title: "\(String(year)) in travel", routes: routes) } }
+
+    func tripStory(_ trip: Trip) -> Story? {
+        guard let tl = timeline else { return nil }
+        let main = trip.visitIDs.compactMap { tl.visit($0) }.filter { $0.placeID != tl.homePlaceID }
+        let name = main.first.map { tl.label(for: $0.placeID, homeCountryCode: tl.homeCountryCode) } ?? "Trip"
+        return Story(timeline: tl, title: name, legIDs: Set(trip.legIDs), routes: routes)
+    }
+
+    func label(_ placeID: Int) -> String {
+        guard let tl = timeline else { return "" }
+        return tl.label(for: placeID, homeCountryCode: tl.homeCountryCode)
+    }
+
+    func place(_ id: Int) -> Place? { timeline.flatMap { id < $0.places.count ? $0.places[id] : nil } }
+
+    // MARK: Actions
 
     func start() async {
-        phase = .scanning("Asking for photo access…")
+        isDemo = false
+        phase = .scanning("Asking for photo access…", nil)
         switch await PhotoScanner.requestAccess() {
         case .denied: phase = .denied; return
         case .limited: phase = .limited; return
         case .full: break
         }
 
-        phase = .scanning("Reading where your photos were taken…")
+        phase = .scanning("Reading where your photos were taken…", 0.15)
         let cal = Calendar.current
         let start = cal.date(from: DateComponents(year: year, month: 1, day: 1))!
         let end = cal.date(from: DateComponents(year: year + 1, month: 1, day: 1))!
@@ -53,37 +101,74 @@ final class AppModel {
         // First pass finds suspicious photos; read EXIF only for those plus an even sample.
         let engine = self.engine
         let first = await Task.detached { engine.analyze(pts) }.value
-        phase = .scanning("Checking which photos are yours…")
+        phase = .scanning("Checking which photos are yours…", 0.4)
         await scanner.enrich(&pts, ids: Self.enrichmentIDs(points: pts, timeline: first))
         points = pts
+        rejectedPhotos = []; confirmedPhotos = []
 
+        phase = .scanning("Naming places…", 0.6)
         await reanalyze()
-        phase = reviewQueue.isEmpty ? .wrapped : .review
+        save()
+        phase = .ready
+        tab = .home
+        if !reviewQueue.isEmpty { showReview = true }
     }
 
-    /// Skip the photo library and show a made-up year (launch with `-demo`).
-    func loadDemo() {
-        timeline = DemoData.timeline(year: year)
-        phase = .wrapped
+    /// Skip the photo library and show a made-up year.
+    func loadDemo() async {
+        isDemo = true
+        year = 2026
+        let tl = DemoData.timeline(year: year)
+        timeline = tl
+        phase = .ready
+        tab = .home
+        routes = await Self.loadRoutes(for: tl)
     }
 
-    func confirm(_ visit: Visit) { confirmed.insert(visit.id); advanceIfDone() }
+    func confirm(_ visit: Visit) {
+        confirmedPhotos.formUnion(visit.photoIDs)
+        save()
+    }
 
     func reject(_ visit: Visit) {
-        rejected.insert(visit.id)
         rejectedPhotos.formUnion(visit.photoIDs)
-        Task { await reanalyze(); advanceIfDone() }
+        save()
+        Task { await reanalyze() }
     }
 
-    private func advanceIfDone() { if reviewQueue.isEmpty && phase == .review { phase = .wrapped } }
+    func setRadius(_ km: Double) {
+        homeRadiusKm = km
+        Task { await reanalyze() }
+    }
 
     func reanalyze() async {
+        if isDemo { return }
+        guard !points.isEmpty else { return }
         let engine = self.engine, pts = points, rejected = self.rejectedPhotos
         var tl = await Task.detached { engine.analyze(pts, rejectedPhotoIDs: rejected) }.value
-        phase = phase == .review ? .review : .scanning("Naming places…")
-        names = await namer.names(for: tl.places)
+        names = await namer.names(for: tl.places.filter { Set(tl.usedPlaceIDs).contains($0.id) })
         tl.applyNames(names)
         timeline = tl
+        routes = await Self.loadRoutes(for: tl)
+    }
+
+    func reset() {
+        timeline = nil; points = []; routes = [:]; isDemo = false
+        rejectedPhotos = []; confirmedPhotos = []
+        try? FileManager.default.removeItem(at: Self.saveURL)
+        phase = .onboarding
+    }
+
+    /// Road geometry for every drive/train leg (cached after the first time).
+    static func loadRoutes(for tl: TravelTimeline) async -> [Int: [Coordinate]] {
+        var out: [Int: [Coordinate]] = [:]
+        await withTaskGroup(of: (Int, [Coordinate]?).self) { group in
+            for leg in tl.legs where leg.transport != .flight {
+                group.addTask { (leg.id, await RouteService.shared.route(from: leg.from, to: leg.to)) }
+            }
+            for await (id, r) in group { if let r { out[id] = r } }
+        }
+        return out
     }
 
     /// ~150 evenly spaced photos (to learn the user's own camera models) plus every photo
@@ -100,5 +185,31 @@ final class AppModel {
             if case .needsReview = verdict { ids.insert(id) }
         }
         return Set(ids.prefix(600))
+    }
+
+    // MARK: Persistence (metadata only: ids, dates, coordinates — never pixels)
+
+    private struct Saved: Codable {
+        var year: Int
+        var points: [PhotoPoint]
+        var rejected: Set<String>
+        var confirmed: Set<String>
+    }
+
+    private static var saveURL: URL {
+        let dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        return dir.appendingPathComponent("scan.v1.json")
+    }
+
+    private func save() {
+        guard !isDemo else { return }
+        let saved = Saved(year: year, points: points, rejected: rejectedPhotos, confirmed: confirmedPhotos)
+        if let data = try? JSONEncoder().encode(saved) { try? data.write(to: Self.saveURL, options: .atomic) }
+    }
+
+    private static func loadSaved() -> Saved? {
+        guard let data = try? Data(contentsOf: saveURL) else { return nil }
+        return try? JSONDecoder().decode(Saved.self, from: data)
     }
 }

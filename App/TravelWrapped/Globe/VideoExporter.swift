@@ -1,0 +1,166 @@
+import AVFoundation
+import SceneKit
+import SwiftUI
+import UIKit
+import Metal
+
+/// Renders the story offline, frame by frame, into a 9:16 H.264 video. Everything stays on device.
+final class VideoExporter: @unchecked Sendable {
+    enum ExportError: LocalizedError {
+        case noMetal, writerFailed(String)
+        var errorDescription: String? {
+            switch self {
+            case .noMetal: return "This device can't render 3D graphics."
+            case .writerFailed(let s): return "Couldn't write the video (\(s))."
+            }
+        }
+    }
+
+    let size: CGSize
+    let fps: Int32
+
+    init(size: CGSize = CGSize(width: 1080, height: 1920), fps: Int32 = 30) {
+        self.size = size; self.fps = fps
+    }
+
+    /// Hero photos for every stop, loaded once before rendering.
+    static func loadPhotos(for story: Story, size: CGFloat = 600) -> [String: UIImage] {
+        var out: [String: UIImage] = [:]
+        for id in Set(story.legs.compactMap(\.heroPhotoID)) {
+            if let img = PhotoLoader.shared.imageSync(id: id, size: CGSize(width: size, height: size)) { out[id] = img }
+        }
+        return out
+    }
+
+    func export(story: Story, style: GlobeStyle, progress: @escaping @Sendable (Double) -> Void) async throws -> URL {
+        guard let device = MTLCreateSystemDefaultDevice() else { throw ExportError.noMetal }
+        let slug = story.title.lowercased().replacingOccurrences(of: " ", with: "-")
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("postcard-\(slug)-\(UUID().uuidString.prefix(4)).mp4")
+
+        let writer = try AVAssetWriter(outputURL: url, fileType: .mp4)
+        let input = AVAssetWriterInput(mediaType: .video, outputSettings: [
+            AVVideoCodecKey: AVVideoCodecType.h264,
+            AVVideoWidthKey: Int(size.width),
+            AVVideoHeightKey: Int(size.height),
+            AVVideoCompressionPropertiesKey: [AVVideoAverageBitRateKey: 14_000_000,
+                                              AVVideoProfileLevelKey: AVVideoProfileLevelH264HighAutoLevel],
+        ])
+        input.expectsMediaDataInRealTime = false
+        let adaptor = AVAssetWriterInputPixelBufferAdaptor(assetWriterInput: input, sourcePixelBufferAttributes: [
+            kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA,
+            kCVPixelBufferWidthKey as String: Int(size.width),
+            kCVPixelBufferHeightKey as String: Int(size.height),
+        ])
+        writer.add(input)
+        guard writer.startWriting() else { throw ExportError.writerFailed(writer.error?.localizedDescription ?? "start") }
+        writer.startSession(atSourceTime: .zero)
+
+        let photos = Self.loadPhotos(for: story)
+        // A separate scene from the on-screen preview, so the two never fight over nodes.
+        let animator = GlobeAnimator(story: story, style: style)
+        let renderer = SCNRenderer(device: device, options: nil)
+        renderer.scene = animator.scene
+        renderer.pointOfView = animator.cameraNode
+
+        let total = Int(story.duration * Double(fps))
+        for i in 0..<total {
+            try Task.checkCancellation()
+            let t = Double(i) / Double(fps)
+            animator.apply(t: t)
+            let globe = renderer.snapshot(atTime: t, with: size, antialiasingMode: .multisampling4X)
+            let hud = await Self.renderHUD(frame: story.frame(at: t), story: story, photos: photos, size: size)
+            let frame = Self.composite(globe: globe, hud: hud, size: size)
+
+            while !input.isReadyForMoreMediaData { try await Task.sleep(for: .milliseconds(5)) }
+            guard let pool = adaptor.pixelBufferPool, let buffer = Self.pixelBuffer(from: frame, pool: pool) else { continue }
+            adaptor.append(buffer, withPresentationTime: CMTime(value: CMTimeValue(i), timescale: fps))
+            if i % 5 == 0 { progress(Double(i) / Double(total)) }
+        }
+        input.markAsFinished()
+        await writer.finishWriting()
+        if writer.status != .completed { throw ExportError.writerFailed(writer.error?.localizedDescription ?? "finish") }
+        progress(1)
+        return url
+    }
+
+    @MainActor
+    static func renderHUD(frame: Story.Frame, story: Story, photos: [String: UIImage], size: CGSize) -> UIImage? {
+        // Lay out on a 360-wide canvas and scale up, so text sizes match the preview.
+        let canvas = CGSize(width: 360, height: 360 * size.height / size.width)
+        let renderer = ImageRenderer(content: ReelHUD(frame: frame, story: story, photos: photos)
+            .frame(width: canvas.width, height: canvas.height)
+            .environment(\.colorScheme, .dark))
+        renderer.scale = size.width / canvas.width
+        renderer.isOpaque = false
+        return renderer.uiImage
+    }
+
+    static func composite(globe: UIImage, hud: UIImage?, size: CGSize) -> UIImage {
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        return UIGraphicsImageRenderer(size: size, format: format).image { _ in
+            globe.draw(in: CGRect(origin: .zero, size: size))
+            hud?.draw(in: CGRect(origin: .zero, size: size))
+        }
+    }
+
+    private static func pixelBuffer(from image: UIImage, pool: CVPixelBufferPool) -> CVPixelBuffer? {
+        var buffer: CVPixelBuffer?
+        CVPixelBufferPoolCreatePixelBuffer(nil, pool, &buffer)
+        guard let buffer, let cg = image.cgImage else { return nil }
+        CVPixelBufferLockBaseAddress(buffer, [])
+        defer { CVPixelBufferUnlockBaseAddress(buffer, []) }
+        let w = CVPixelBufferGetWidth(buffer), h = CVPixelBufferGetHeight(buffer)
+        guard let ctx = CGContext(data: CVPixelBufferGetBaseAddress(buffer), width: w, height: h, bitsPerComponent: 8,
+                                  bytesPerRow: CVPixelBufferGetBytesPerRow(buffer), space: CGColorSpaceCreateDeviceRGB(),
+                                  bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue)
+        else { return nil }
+        ctx.draw(cg, in: CGRect(x: 0, y: 0, width: w, height: h))
+        return buffer
+    }
+}
+
+/// Debug helper: renders sample stills (and optionally the demo video) to a folder, then
+/// quits. Run with `-renderFrames /some/dir [-style night] [-video] [-dense]`.
+enum FrameDump {
+    @MainActor
+    static func run(to dir: URL) async {
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let args = ProcessInfo.processInfo.arguments
+        var style = GlobeStyle.satellite
+        if let i = args.firstIndex(of: "-style"), i + 1 < args.count, let s = GlobeStyle(rawValue: args[i + 1]) { style = s }
+        let timeline = DemoData.timeline(year: 2026)
+        let routes = await AppModel.loadRoutes(for: timeline)
+        let story = Story(timeline: timeline, title: "2026 in travel", routes: routes)
+        let size = CGSize(width: 540, height: 960)
+        let animator = GlobeAnimator(story: story, style: style)
+        let renderer = SCNRenderer(device: MTLCreateSystemDefaultDevice(), options: nil)
+        renderer.scene = animator.scene
+        renderer.pointOfView = animator.cameraNode
+        let photos = VideoExporter.loadPhotos(for: story)
+        var log = "duration \(story.duration)s, style \(style.rawValue), routes \(routes.count), legs:\n"
+        for leg in story.legs {
+            log += "  \(leg.fromLabel) -> \(leg.toLabel) \(leg.transport.rawValue) \(Int(leg.distanceKm)) km @\(String(format: "%.1f", leg.start))s route=\(leg.route?.count ?? 0)\n"
+        }
+        var times: [Double] = [0.9] + story.legs.flatMap { [$0.start + $0.duration * 0.5, $0.start + $0.duration + 0.3] } + [story.duration - 1]
+        if args.contains("-dense") { times = stride(from: 0.0, to: story.duration, by: 0.1).map { $0 } }
+        for (n, t) in times.enumerated() {
+            animator.apply(t: t)
+            let globe = renderer.snapshot(atTime: t, with: size, antialiasingMode: .multisampling4X)
+            let hud = VideoExporter.renderHUD(frame: story.frame(at: t), story: story, photos: photos, size: size)
+            let img = VideoExporter.composite(globe: globe, hud: hud, size: size)
+            try? img.jpegData(compressionQuality: 0.85)?.write(to: dir.appendingPathComponent(String(format: "frame-%03d-t%05.1f.jpg", n, t)))
+        }
+        if args.contains("-video") {
+            do {
+                let url = try await VideoExporter().export(story: story, style: style) { _ in }
+                let dest = dir.appendingPathComponent("demo.mp4")
+                try? FileManager.default.removeItem(at: dest)
+                try FileManager.default.moveItem(at: url, to: dest)
+                log += "video ok\n"
+            } catch { log += "video failed: \(error)\n" }
+        }
+        try? log.write(to: dir.appendingPathComponent("log.txt"), atomically: true, encoding: .utf8)
+        exit(0)
+    }
+}

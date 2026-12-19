@@ -41,7 +41,7 @@ public struct Coordinate: Sendable, Hashable, Codable {
 /// One geotagged photo, reduced to the metadata the engine needs.
 /// On iOS this is built from a `PHAsset` (location, altitude, speed, date, subtypes)
 /// plus EXIF Make/Model when it has been read.
-public struct PhotoPoint: Sendable, Hashable, Identifiable {
+public struct PhotoPoint: Sendable, Hashable, Identifiable, Codable {
     public var id: String
     public var date: Date
     public var coordinate: Coordinate

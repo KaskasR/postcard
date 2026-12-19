@@ -68,7 +68,14 @@ final class AppModel {
     func tripStory(_ trip: Trip) -> Story? {
         guard let tl = timeline else { return nil }
         let main = trip.visitIDs.compactMap { tl.visit($0) }.filter { $0.placeID != tl.homePlaceID }
-        let name = main.first.map { tl.label(for: $0.placeID, homeCountryCode: tl.homeCountryCode) } ?? "Trip"
+        var name = main.first.map { tl.label(for: $0.placeID, homeCountryCode: tl.homeCountryCode) } ?? "Trip"
+        // Several cities in one foreign country: "Japan" says it better than the first city.
+        let places = Set(main.map(\.placeID)).compactMap { place($0)?.name }
+        let countries = Set(places.compactMap(\.countryCode))
+        if Set(main.map(\.placeID)).count > 1, countries.count == 1, countries.first != tl.homeCountryCode,
+           let country = places.first?.country {
+            name = country
+        }
         return Story(timeline: tl, title: name, legIDs: Set(trip.legIDs), routes: routes)
     }
 

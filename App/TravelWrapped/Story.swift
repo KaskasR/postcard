@@ -29,6 +29,8 @@ struct Story {
     let title: String
     let legs: [StoryLeg]
     let stats: YearStats
+    /// Set for a single trip's reel: the finale shows this trip's numbers, not the year's.
+    let trip: (stops: Int, days: Int, countries: Int, photos: Int)?
     let intro = 1.8
     let outro = 4.5
 
@@ -40,6 +42,14 @@ struct Story {
     init(timeline: TravelTimeline, title: String, legIDs: Set<Int>? = nil, routes: [Int: [Coordinate]] = [:]) {
         self.title = title
         self.stats = timeline.stats
+        if let legIDs, let trip = timeline.trips.first(where: { !legIDs.isDisjoint(with: $0.legIDs) }) {
+            let away = timeline.visits(in: trip).filter { $0.placeID != timeline.homePlaceID }
+            let places = Set(away.map(\.placeID))
+            let countries = Set(places.compactMap { timeline.places.indices.contains($0) ? timeline.places[$0].name?.countryCode : nil })
+            self.trip = (places.count, trip.daysAway, countries.count, away.reduce(0) { $0 + $1.photoIDs.count })
+        } else {
+            self.trip = nil
+        }
         let home = timeline.homeCountryCode
         let homePlace = timeline.homePlaceID
         var t = intro
@@ -131,6 +141,16 @@ struct Story {
     var totalKm: Double { legs.reduce(0) { $0 + $1.distanceKm } }
 
     var statLines: [(value: String, label: String)] {
+        if let trip {
+            var lines: [(String, String)] = [
+                (Int(totalKm).formatted(), "km travelled"),
+                ("\(trip.days)", trip.days == 1 ? "day" : "days"),
+                ("\(trip.stops)", trip.stops == 1 ? "stop" : "stops"),
+            ]
+            if trip.countries > 1 { lines.append(("\(trip.countries)", "countries")) }
+            lines.append(("\(trip.photos)", "photos"))
+            return lines
+        }
         var lines: [(String, String)] = [("\(stats.trips)", stats.trips == 1 ? "trip" : "trips")]
         if stats.flights > 0 { lines.append(("\(stats.flights)", stats.flights == 1 ? "flight" : "flights")) }
         if !stats.countries.isEmpty { lines.append(("\(stats.countries.count)", stats.countries.count == 1 ? "country" : "countries")) }

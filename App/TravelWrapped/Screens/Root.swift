@@ -196,6 +196,7 @@ struct ScanningView: View {
                 .contentTransition(.opacity)
             Text("Only dates and locations are read. Nothing leaves your phone.")
                 .font(.system(.footnote, design: .rounded)).foregroundStyle(Color.pcSecondary)
+                .multilineTextAlignment(.center)
             Spacer()
         }
         .padding(32)

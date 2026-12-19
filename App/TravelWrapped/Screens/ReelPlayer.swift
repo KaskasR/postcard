@@ -105,6 +105,7 @@ struct ReelPlayerView: View {
                     .overlay(Circle().stroke(Color.white.opacity(0.14), lineWidth: 1))
             }
             .foregroundStyle(.white)
+            .accessibilityLabel("Map style")
         }
         .padding(.horizontal, 18).padding(.top, 4)
     }
@@ -125,6 +126,7 @@ struct ReelPlayerView: View {
             }
             HStack(spacing: 12) {
                 CircleIconButton(systemName: "backward.end.fill", size: 48) { clock.restart() }
+                    .accessibilityLabel("Restart")
                 CircleIconButton(systemName: clock.isPlaying ? "pause.fill" : "play.fill", size: 56, filled: true) {
                     clock.isPlaying ? clock.pause() : clock.play()
                 }

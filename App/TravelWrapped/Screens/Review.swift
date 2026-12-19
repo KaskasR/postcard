@@ -20,6 +20,11 @@ struct ReviewView: View {
                         Button("Done") { dismiss() }.buttonStyle(PCPrimaryButtonStyle()).padding(.top, 10).padding(.horizontal, 40)
                     }
                     .padding()
+                    .task {
+                        // Everything's checked: close on our own after a moment.
+                        try? await Task.sleep(for: .seconds(1.2))
+                        if model.reviewQueue.isEmpty { dismiss() }
+                    }
                 } else {
                     ScrollView {
                         VStack(alignment: .leading, spacing: 16) {

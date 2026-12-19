@@ -6,7 +6,12 @@ import Testing
 
 enum City {
     static let austin = Coordinate(30.2672, -97.7431)
-    static let sanAntonio = Coordinate(29.4241, -98.4936)
+    static let sanAntonio = Coordinate(29.4241, -98.4936)   // 118 km from Austin: local area
+    static let houston = Coordinate(29.7604, -95.3698)      // 235 km from Austin: a trip
+    static let cupertino = Coordinate(37.3230, -122.0322)
+    static let sanFrancisco = Coordinate(37.7749, -122.4194)
+    static let carmel = Coordinate(36.5552, -121.9233)
+    static let losAngeles = Coordinate(34.0522, -118.2437)
     static let london = Coordinate(51.5072, -0.1276)
     static let paris = Coordinate(48.8566, 2.3522)
     static let frankfurtAirport = Coordinate(50.0379, 8.5622)
@@ -81,14 +86,14 @@ struct TripEngineTests {
     func weekendDrive() {
         var r = Roll()
         r.stay(City.austin, from: (3, 1), to: (3, 13))
-        r.add(Coordinate(29.9, -98.0), r.date(3, 14, 10), speed: 30)  // highway photo
-        r.stay(City.sanAntonio, from: (3, 14), to: (3, 15))
+        r.add(Coordinate(30.0, -96.6), r.date(3, 14, 10), speed: 30)  // highway photo
+        r.stay(City.houston, from: (3, 14), to: (3, 15))
         r.stay(City.austin, from: (3, 16), to: (3, 31))
         let tl = r.engine.analyze(r.points)
 
         let home = placeNear(tl, City.austin)!
         #expect(tl.homeByMonth["2026-03"] == home.id)
-        let out = legs(tl, from: City.austin, to: City.sanAntonio)
+        let out = legs(tl, from: City.austin, to: City.houston)
         #expect(out.count == 1)
         #expect(out.first?.transport == .drive)
         #expect(tl.trips.count == 1)
@@ -167,7 +172,7 @@ struct TripEngineTests {
         #expect(romeVisit != nil)
         #expect(romeVisit?.needsReview == true)
         // After the user rejects it, the trip disappears.
-        let cleaned = r.engine.analyze(r.points, rejectedVisitIDs: [romeVisit!.id])
+        let cleaned = r.engine.analyze(r.points, rejectedPhotoIDs: Set(romeVisit!.photoIDs))
         #expect(cleaned.trips.isEmpty)
         #expect(placeNear(cleaned, City.rome) == nil)
     }
@@ -229,16 +234,63 @@ struct TripEngineTests {
         // Another city in the home state gets its city name, not "Texas" again.
         var r2 = Roll()
         r2.stay(City.austin, from: (3, 1), to: (3, 20))
-        r2.stay(City.sanAntonio, from: (3, 22), to: (3, 23))
+        r2.stay(City.houston, from: (3, 22), to: (3, 23))
         r2.stay(City.austin, from: (3, 25), to: (3, 31))
         var tl2 = r2.engine.analyze(r2.points)
-        let a2 = placeNear(tl2, City.austin)!, sa = placeNear(tl2, City.sanAntonio)!
+        let a2 = placeNear(tl2, City.austin)!, hou = placeNear(tl2, City.houston)!
         tl2.applyNames([
             a2.id: PlaceName(city: "Austin", region: "Texas", country: "United States", countryCode: "US"),
-            sa.id: PlaceName(city: "San Antonio", region: "Texas", country: "United States", countryCode: "US"),
+            hou.id: PlaceName(city: "Houston", region: "Texas", country: "United States", countryCode: "US"),
         ])
         #expect(tl2.label(for: a2.id, homeCountryCode: "US") == "Texas")
-        #expect(tl2.label(for: sa.id, homeCountryCode: "US") == "San Antonio")
+        #expect(tl2.label(for: hou.id, homeCountryCode: "US") == "Houston")
         #expect(tl.places[aus.id].name?.flag == "🇺🇸")
+    }
+    @Test("Day trips to SF and a Carmel weekend are part of home, not trips")
+    func localAreaIsHome() {
+        var r = Roll()
+        r.stay(City.cupertino, from: (5, 1), to: (5, 9))
+        r.stay(City.sanFrancisco, from: (5, 10), to: (5, 10))
+        r.stay(City.cupertino, from: (5, 11), to: (5, 15))
+        r.stay(City.carmel, from: (5, 16), to: (5, 17))
+        r.stay(City.cupertino, from: (5, 18), to: (5, 31))
+        let tl = r.engine.analyze(r.points)
+
+        #expect(tl.trips.isEmpty)
+        #expect(tl.legs.isEmpty)
+        // The whole month is one stay at home.
+        let home = tl.homePlaceID
+        #expect(tl.visits.count == 1)
+        #expect(tl.visits.first?.placeID == home)
+        #expect(tl.visits.first?.photoIDs.count == r.points.count)
+    }
+
+    @Test("Home photos are split into stays by the trips between them")
+    func homeStaysSplitByTrips() {
+        var r = Roll()
+        r.stay(City.cupertino, from: (1, 1), to: (2, 1))
+        r.stay(City.tokyo, from: (2, 2), to: (3, 1))
+        r.stay(City.cupertino, from: (3, 2), to: (3, 31))
+        r.stay(City.losAngeles, from: (4, 3), to: (4, 6))   // 500 km: a real trip
+        r.stay(City.cupertino, from: (4, 7), to: (4, 30))
+        let tl = r.engine.analyze(r.points)
+
+        let home = tl.homePlaceID!
+        let stays = tl.visits.filter { $0.placeID == home }
+        #expect(stays.count == 3)
+        #expect(tl.trips.count == 2)
+        #expect(legs(tl, from: City.cupertino, to: City.losAngeles).first?.transport == .drive)
+    }
+
+    @Test("A smaller local-area radius makes the Carmel weekend a trip again")
+    func adjustableRadius() {
+        var r = Roll()
+        r.stay(City.cupertino, from: (5, 1), to: (5, 15))
+        r.stay(City.carmel, from: (5, 16), to: (5, 17))
+        r.stay(City.cupertino, from: (5, 18), to: (5, 31))
+        var engine = r.engine
+        engine.config.homeRadiusKm = 80
+        let tl = engine.analyze(r.points)
+        #expect(tl.trips.count == 1)
     }
 }

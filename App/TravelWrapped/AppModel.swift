@@ -21,6 +21,7 @@ final class AppModel {
     private(set) var names: [Int: PlaceName] = [:]
     private var points: [PhotoPoint] = []
     private(set) var rejected: Set<Int> = []
+    private var rejectedPhotos: Set<String> = []
     private(set) var confirmed: Set<Int> = []
 
     private let scanner = PhotoScanner()
@@ -70,14 +71,15 @@ final class AppModel {
 
     func reject(_ visit: Visit) {
         rejected.insert(visit.id)
+        rejectedPhotos.formUnion(visit.photoIDs)
         Task { await reanalyze(); advanceIfDone() }
     }
 
     private func advanceIfDone() { if reviewQueue.isEmpty && phase == .review { phase = .wrapped } }
 
     func reanalyze() async {
-        let engine = self.engine, pts = points, rejected = self.rejected
-        var tl = await Task.detached { engine.analyze(pts, rejectedVisitIDs: rejected) }.value
+        let engine = self.engine, pts = points, rejected = self.rejectedPhotos
+        var tl = await Task.detached { engine.analyze(pts, rejectedPhotoIDs: rejected) }.value
         phase = phase == .review ? .review : .scanning("Naming places…")
         names = await namer.names(for: tl.places)
         tl.applyNames(names)

@@ -33,11 +33,14 @@ public struct TripEngine: Sendable {
         /// Photos within this distance of the running visit centre join the visit (city scale).
         public var visitRadiusKm = 30.0
         /// Visits to the same area across the year collapse into one place.
-        public var placeMergeRadiusKm = 40.0
+        public var placeMergeRadiusKm = 50.0
         /// Moves shorter than this are local and do not become legs.
-        public var minLegKm = 50.0
-        /// Further than this from home counts as being away on a trip.
-        public var awayFromHomeKm = 100.0
+        public var minLegKm = 60.0
+        /// Your "local area": anything within this distance of home (day trips to the city,
+        /// a weekend at the coast) counts as being home, not as travel. User-adjustable.
+        public var homeRadiusKm = 200.0
+        /// A lone photo further than this from the stops around it is suspicious.
+        public var singletonDistanceKm = 100.0
         /// In-air evidence from a single photo.
         public var flightAltitudeM = 3000.0
         public var flightSpeedMps = 100.0  // 360 km/h: faster than any normal train
@@ -63,9 +66,11 @@ public struct TripEngine: Sendable {
 
     // MARK: Pipeline
 
-    public func analyze(_ input: [PhotoPoint], rejectedVisitIDs: Set<Int> = []) -> TravelTimeline {
+    /// - Parameter rejectedPhotoIDs: photos the user said are not theirs ("Not me").
+    public func analyze(_ input: [PhotoPoint], rejectedPhotoIDs: Set<String> = []) -> TravelTimeline {
         let verdicts = scorer.score(input)
         var usable = input.filter {
+            if rejectedPhotoIDs.contains($0.id) { return false }
             if case .excluded = verdicts[$0.id] { return false }
             return true
         }.sorted { $0.date < $1.date }
@@ -76,10 +81,10 @@ public struct TripEngine: Sendable {
         usable.removeAll { transitIDs.contains($0.id) }
 
         var visits = clusterVisits(usable, verdicts: verdicts)
-        visits.removeAll { rejectedVisitIDs.contains($0.id) }
         let places = mergePlaces(&visits)
         flagSingletons(&visits)
         let homeByMonth = homes(visits: visits, places: places)
+        absorbLocalArea(&visits, places: places, homeByMonth: homeByMonth)
         let legs = buildLegs(visits: visits, places: places, transit: transit)
         let trips = buildTrips(visits: visits, legs: legs, places: places, homeByMonth: homeByMonth)
         let stats = summarize(visits: visits, places: places, legs: legs, trips: trips, homeByMonth: homeByMonth)
@@ -168,7 +173,7 @@ public struct TripEngine: Sendable {
             }
             let neighbourPlaces = Set([prev?.placeID, next?.placeID].compactMap { $0 })
             let farFromNeighbours = [prev, next].compactMap { $0 }.allSatisfy {
-                $0.center.distanceKm(to: visits[i].center) > config.awayFromHomeKm
+                $0.center.distanceKm(to: visits[i].center) > config.singletonDistanceKm
             }
             if farFromNeighbours && !neighbourPlaces.contains(visits[i].placeID) && !sameDayNeighbour {
                 visits[i].needsReview = true
@@ -231,6 +236,36 @@ public struct TripEngine: Sendable {
         return result
     }
 
+    /// Day trips and weekends inside the local area become part of home: every visit within
+    /// `homeRadiusKm` of that month's home is reassigned to the home place, and back-to-back
+    /// visits at the same place are joined into one stay (so a month at home with a day in
+    /// the city is one stay, split only by real trips). Visit ids keep the first part's id.
+    func absorbLocalArea(_ visits: inout [Visit], places: [Place], homeByMonth: [String: Int]) {
+        for i in visits.indices {
+            guard let home = homeByMonth[monthKey(visits[i].start)], visits[i].placeID != home else { continue }
+            if places[visits[i].placeID].center.distanceKm(to: places[home].center) <= config.homeRadiusKm {
+                visits[i].placeID = home
+                visits[i].center = places[home].center
+                visits[i].needsReview = false
+                visits[i].reviewReasons = []
+            }
+        }
+        var merged: [Visit] = []
+        for v in visits {
+            if var last = merged.last, last.placeID == v.placeID {
+                last.end = max(last.end, v.end)
+                last.photoIDs += v.photoIDs
+                // A doubtful stop joined to a confirmed stay at the same place is fine.
+                last.needsReview = last.needsReview && v.needsReview
+                if !last.needsReview { last.reviewReasons = [] }
+                merged[merged.count - 1] = last
+            } else {
+                merged.append(v)
+            }
+        }
+        visits = merged
+    }
+
     // MARK: Legs
 
     func buildLegs(visits: [Visit], places: [Place], transit: [PhotoPoint]) -> [Leg] {
@@ -291,7 +326,7 @@ public struct TripEngine: Sendable {
         func isAway(_ v: Visit) -> Bool {
             guard let home = homeByMonth[monthKey(v.start)] else { return false }
             if v.placeID == home { return false }
-            return places[v.placeID].center.distanceKm(to: places[home].center) > config.awayFromHomeKm
+            return places[v.placeID].center.distanceKm(to: places[home].center) > config.homeRadiusKm
         }
         var trips: [Trip] = []
         var run: [Visit] = []
@@ -365,5 +400,24 @@ extension TravelTimeline {
 
     public var homeCountryCode: String? {
         homePlaceID.flatMap { places[$0].name?.countryCode }
+    }
+}
+
+extension TravelTimeline {
+    /// Places that still have visits (places absorbed into home are left out).
+    public var usedPlaceIDs: [Int] {
+        var seen = Set<Int>(), out: [Int] = []
+        for v in visits where seen.insert(v.placeID).inserted { out.append(v.placeID) }
+        return out
+    }
+
+    /// Every separate stay at a place, in time order. Home gets one stay per stretch
+    /// between trips (e.g. Jan 1–Feb 1, then Mar 2–…), so its photos can be sectioned.
+    public func stays(at placeID: Int) -> [Visit] {
+        visits.filter { $0.placeID == placeID }.sorted { $0.start < $1.start }
+    }
+
+    public func visits(in trip: Trip) -> [Visit] {
+        trip.visitIDs.compactMap { visit($0) }
     }
 }

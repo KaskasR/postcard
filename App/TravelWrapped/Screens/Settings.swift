@@ -152,7 +152,8 @@ struct CreditsView: View {
                 Text("Blue Marble: NASA Earth Observatory (Reto Stöckli), public domain.")
                 Text("City Lights: NASA Earth Observatory / Joshua Stevens, Suomi NPP VIIRS data (Miguel Román, NASA GSFC), public domain.")
                 Text("Natural Relief, Pastel Atlas, Postcard Plum, Dot Matrix: made with Natural Earth data, public domain.")
-                Text("Road routes: Apple Maps.")
+                Text("City names: GeoNames (geonames.org), CC BY 4.0.")
+                Text("Road routes and place lookup: Apple Maps.")
             }
             .font(.subheadline).foregroundStyle(Color.pcSecondary)
             .padding(24)

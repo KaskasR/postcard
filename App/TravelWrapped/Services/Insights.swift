@@ -36,7 +36,13 @@ enum Insights {
             let legs = trip.legIDs.compactMap { id in tl.legs.first { $0.id == id } }
             var transports: [Transport] = []
             for l in legs where !transports.contains(l.transport) { transports.append(l.transport) }
-            let names = dest.map(label)
+            var names = dest.map(label)
+            // Two stops with the same label ("Hawaii · Hawaii"): use their city names.
+            if Set(names).count < names.count {
+                names = zip(dest, names).map { id, n in
+                    names.filter { $0 == n }.count > 1 ? (tl.places[id].name?.city ?? n) : n
+                }
+            }
             let title = names.count <= 3 ? names.joined(separator: " · ") : "\(names[0]) + \(names.count - 1) more"
             let biggest = visits.filter { $0.placeID != tl.homePlaceID }.max { $0.photoIDs.count < $1.photoIDs.count }
             var flags: [String] = []

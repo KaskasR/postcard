@@ -149,7 +149,17 @@ final class AppModel {
         if isDemo {
             names = DemoData.names(for: tl)
         } else {
-            names = await namer.names(for: tl.places.filter { Set(tl.usedPlaceIDs).contains($0.id) })
+            // Name each place where most of its photos were taken, not at the average of
+            // its visits (two nearby cities merged into one place average to a town between them).
+            let used = Set(tl.usedPlaceIDs)
+            let anchors: [Place] = tl.places.filter { used.contains($0.id) }.map { p in
+                var p = p
+                if let v = tl.visits.filter({ $0.placeID == p.id }).max(by: { $0.photoIDs.count < $1.photoIDs.count }) {
+                    p.center = v.center
+                }
+                return p
+            }
+            names = await namer.names(for: anchors)
         }
         tl.applyNames(names)
         timeline = tl

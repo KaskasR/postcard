@@ -18,3 +18,9 @@ Globe textures live in `Assets.xcassets/globe-<style>.imageset` (4096x2048, equi
   1:50m Admin 0 Countries (`ne_50m_admin_0_countries`); Plum also blends in Natural Earth Gray
   Earth with Shaded Relief and Ocean Bottom (1:50m, `GRAY_50M_SR_OB`). Natural Earth data is in
   the public domain. https://www.naturalearthdata.com/
+
+## City names
+
+`Resources/cities.json` (cities with 300,000+ people, used to name places after their
+city instead of a neighbourhood) is built from [GeoNames](https://www.geonames.org)
+`cities15000`, licensed CC BY 4.0. Rebuild with `tools/make_cities.py`.

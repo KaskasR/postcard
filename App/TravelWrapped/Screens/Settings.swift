@@ -32,6 +32,13 @@ struct SettingsView: View {
                             HStack {
                                 Text("Counts as home within").font(.subheadline)
                                 Spacer()
+                                if radius != 200 {
+                                    Button("Reset") { radius = 200; model.setRadius(200) }
+                                        .font(.system(.caption, design: .rounded, weight: .bold))
+                                        .foregroundStyle(Color.pcLilac)
+                                        .padding(.horizontal, 10).padding(.vertical, 5)
+                                        .background(Capsule().fill(Color.pcRaised))
+                                }
                                 Text("\(Int(radius)) km").font(.system(.headline, design: .rounded, weight: .bold)).monospacedDigit()
                                     .foregroundStyle(Color.pcLime)
                             }
@@ -41,9 +48,6 @@ struct SettingsView: View {
                             .tint(.pcLime)
                             Text("Day trips and weekends closer than this to home (like the city or the coast nearby) are part of home, not trips.")
                                 .font(.caption).foregroundStyle(Color.pcSecondary)
-                            if model.isDemo {
-                                Text("The sample year doesn't change with this setting.").font(.caption).foregroundStyle(Color.pcPink)
-                            }
                         }
                         .padding(16).pcCard(radius: 22)
 

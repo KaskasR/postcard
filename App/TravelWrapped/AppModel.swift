@@ -118,11 +118,11 @@ final class AppModel {
     func loadDemo() async {
         isDemo = true
         year = 2026
-        let tl = DemoData.timeline(year: year)
-        timeline = tl
+        points = DemoData.points(year: year)
+        rejectedPhotos = []; confirmedPhotos = []
+        await reanalyze()
         phase = .ready
         tab = .home
-        routes = await Self.loadRoutes(for: tl)
     }
 
     func confirm(_ visit: Visit) {
@@ -142,11 +142,15 @@ final class AppModel {
     }
 
     func reanalyze() async {
-        if isDemo { return }
         guard !points.isEmpty else { return }
-        let engine = self.engine, pts = points, rejected = self.rejectedPhotos
+        let engine = isDemo ? TripEngine(config: self.engine.config, calendar: DemoData.utc) : self.engine
+        let pts = points, rejected = self.rejectedPhotos
         var tl = await Task.detached { engine.analyze(pts, rejectedPhotoIDs: rejected) }.value
-        names = await namer.names(for: tl.places.filter { Set(tl.usedPlaceIDs).contains($0.id) })
+        if isDemo {
+            names = DemoData.names(for: tl)
+        } else {
+            names = await namer.names(for: tl.places.filter { Set(tl.usedPlaceIDs).contains($0.id) })
+        }
         tl.applyNames(names)
         timeline = tl
         routes = await Self.loadRoutes(for: tl)

@@ -16,9 +16,35 @@ enum DemoData {
     static let rome = City(name: PlaceName(city: "Rome", region: "Lazio", country: "Italy", countryCode: "IT"), c: Coordinate(41.9028, 12.4964))
     static let tokyo = City(name: PlaceName(city: "Tokyo", region: "Tokyo", country: "Japan", countryCode: "JP"), c: Coordinate(35.6762, 139.6503))
 
-    static let all = [austin, houston, newYork, denver, mexicoCity, london, paris, rome, tokyo]
+    static let lisbon = City(name: PlaceName(city: "Lisbon", region: "Lisbon", country: "Portugal", countryCode: "PT"), c: Coordinate(38.7223, -9.1393))
+
+    static let all = [austin, houston, newYork, denver, mexicoCity, london, paris, rome, tokyo, lisbon]
 
     static func timeline(year: Int) -> TravelTimeline {
+        var tl = TripEngine(calendar: utc).analyze(points(year: year))
+        tl.applyNames(names(for: tl))
+        return tl
+    }
+
+    static var utc: Calendar {
+        var cal = Calendar(identifier: .gregorian)
+        cal.timeZone = TimeZone(identifier: "UTC")!
+        return cal
+    }
+
+    /// Names each place after the nearest made-up city.
+    static func names(for tl: TravelTimeline) -> [Int: PlaceName] {
+        var names: [Int: PlaceName] = [:]
+        for place in tl.places {
+            if let city = all.min(by: { $0.c.distanceKm(to: place.center) < $1.c.distanceKm(to: place.center) }),
+               city.c.distanceKm(to: place.center) < 60 {
+                names[place.id] = city.name
+            }
+        }
+        return names
+    }
+
+    static func points(year: Int) -> [PhotoPoint] {
         var cal = Calendar(identifier: .gregorian)
         cal.timeZone = TimeZone(identifier: "UTC")!
         var points: [PhotoPoint] = []
@@ -26,9 +52,10 @@ enum DemoData {
         func date(_ m: Int, _ d: Int, _ h: Int = 12) -> Date {
             cal.date(from: DateComponents(year: year, month: m, day: d, hour: h))!
         }
-        func add(_ c: Coordinate, _ t: Date, altitude: Double? = nil, speed: Double? = nil, label: String = "On the way") {
+        func add(_ c: Coordinate, _ t: Date, altitude: Double? = nil, speed: Double? = nil, label: String = "On the way",
+                 make: String = "Apple", model: String = "iPhone 16 Pro") {
             points.append(PhotoPoint(id: "demo\(points.count)|\(label)", date: t, coordinate: c, altitude: altitude, speed: speed,
-                                     cameraMake: "Apple", cameraModel: "iPhone 16 Pro"))
+                                     cameraMake: make, cameraModel: model))
         }
         func stay(_ city: City, _ from: (Int, Int), _ to: (Int, Int)) {
             var day = date(from.0, from.1)
@@ -59,18 +86,11 @@ enum DemoData {
         stay(austin, (6, 25), (8, 20))
         stay(denver, (8, 21), (8, 25))
         stay(austin, (8, 26), (10, 9))
+        // A friend's photo sent over AirDrop: different phone, one shot, far away. Goes to review.
+        add(lisbon.c, date(9, 12, 18), label: "Lisbon", make: "samsung", model: "SM-S928B")
         stay(tokyo, (10, 10), (10, 18))
         stay(austin, (10, 19), (12, 15))
 
-        var tl = TripEngine(calendar: cal).analyze(points)
-        var names: [Int: PlaceName] = [:]
-        for place in tl.places {
-            if let city = all.min(by: { $0.c.distanceKm(to: place.center) < $1.c.distanceKm(to: place.center) }),
-               city.c.distanceKm(to: place.center) < 60 {
-                names[place.id] = city.name
-            }
-        }
-        tl.applyNames(names)
-        return tl
+        return points
     }
 }

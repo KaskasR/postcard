@@ -81,7 +81,7 @@ struct PlaceListView: View {
                         let stays = tl.stays(at: id)
                         Button { onPick(id) } label: {
                             HStack(spacing: 12) {
-                                Text(tl.places[id].name?.flag ?? "📍").font(.title2)
+                                Text(model.place(id)?.name?.flag ?? "📍").font(.title2)
                                 VStack(alignment: .leading) {
                                     Text(model.label(id)).font(.headline)
                                     Text("\(stays.count) stay\(stays.count == 1 ? "" : "s") · \(stays.reduce(0) { $0 + $1.photoIDs.count }) photos")
@@ -116,7 +116,7 @@ struct PlaceDetailView: View {
     var body: some View {
         let tl = model.timeline
         let stays = tl?.stays(at: placeID) ?? []
-        let name = tl?.places[placeID].name
+        let name = model.place(placeID)?.name
         let isHome = tl?.homePlaceID == placeID
         ScrollView {
             VStack(alignment: .leading, spacing: 18) {

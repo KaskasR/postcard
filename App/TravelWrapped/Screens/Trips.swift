@@ -75,6 +75,11 @@ struct TripDetailView: View {
                 content(tl, trip: trip, summary: summary)
             }
         }
+        .overlay(alignment: .topLeading) {
+            CircleIconButton(systemName: "chevron.left") { dismiss() }
+                .shadow(color: .black.opacity(0.3), radius: 8)
+                .padding(.leading, 18).padding(.top, 4)
+        }
         .toolbar(.hidden, for: .navigationBar)
         .fullScreenCover(item: Binding(get: { reel.map(StoryBox.init) }, set: { reel = $0?.story })) { box in
             ReelPlayerView(story: box.story)
@@ -97,7 +102,6 @@ struct TripDetailView: View {
                         .frame(height: 340)
                         .overlay(LinearGradient(colors: [Color.pcInk.opacity(0.4), .clear, Color.pcInk], startPoint: .top, endPoint: .bottom))
                         .clipShape(RoundedRectangle(cornerRadius: 34, style: .continuous))
-                    CircleIconButton(systemName: "chevron.left") { dismiss() }.padding(16)
                     VStack(alignment: .leading, spacing: 4) {
                         Spacer()
                         Text(summary.flags.joined(separator: " ")).font(.title3)
@@ -157,7 +161,7 @@ struct StopRow: View {
             }
             VStack(alignment: .leading, spacing: 8) {
                 HStack {
-                    Text("\(model.timeline?.places[visit.placeID].name?.flag ?? "") \(model.label(visit.placeID))")
+                    Text("\(model.place(visit.placeID)?.name?.flag ?? "") \(model.label(visit.placeID))")
                         .font(.system(.headline, design: .rounded, weight: .bold))
                     Spacer()
                     Text(visit.start.pcRange(to: visit.end)).font(.caption).foregroundStyle(Color.pcSecondary)

@@ -52,8 +52,7 @@ struct ReviewCard: View {
     @State private var viewer: PhotoViewerItem?
 
     var body: some View {
-        let tl = model.timeline
-        let name = tl?.places[visit.placeID].name
+        let name = model.place(visit.placeID)?.name
         VStack(alignment: .leading, spacing: 14) {
             HStack(alignment: .top, spacing: 12) {
                 Text(name?.flag ?? "📍").font(.system(size: 30))

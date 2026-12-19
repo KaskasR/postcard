@@ -117,7 +117,13 @@ public struct TripEngine: Sendable {
             let doubtful = current.filter { if case .needsReview = verdicts[$0.id] { return true }; return false }
             var reasons: [String] = []
             if Double(doubtful.count) / Double(current.count) > 0.5 {
-                reasons.append("most photos here may not be yours")
+                // Say why, using the most common per-photo reasons.
+                var counts: [String: Int] = [:]
+                for p in doubtful {
+                    if case .needsReview(let r) = verdicts[p.id] { for x in r { counts[x, default: 0] += 1 } }
+                }
+                let top = counts.sorted { $0.value != $1.value ? $0.value > $1.value : $0.key < $1.key }.prefix(2).map(\.key)
+                reasons = top.isEmpty ? ["most photos here may not be yours"] : top
             }
             visits.append(Visit(id: visits.count, placeID: -1, center: center,
                                 start: current.first!.date, end: current.last!.date,
@@ -381,7 +387,7 @@ extension TravelTimeline {
     /// The label a video should show for a place: state/region for domestic stops in big
     /// countries (like "Texas"), city otherwise, falling back to country.
     public func label(for placeID: Int, homeCountryCode: String?) -> String {
-        guard let name = places[placeID].name else { return "Unknown" }
+        guard places.indices.contains(placeID), let name = places[placeID].name else { return "Unknown" }
         let big: Set<String> = ["US", "CA", "AU", "BR", "RU", "CN", "IN", "MX", "AR"]
         if let cc = name.countryCode, cc == homeCountryCode, big.contains(cc), let r = name.region {
             // Another city in your own state/province: "Texas -> Texas" says nothing, use the city.

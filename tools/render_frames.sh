@@ -3,7 +3,7 @@
 # Usage: tools/render_frames.sh <outdir> [extra app args...]   e.g. -style night -video -dense
 set -e
 OUT=${1:?outdir}; shift
-DD=${DD:-/private/tmp/claude-501/s/625873365763/scratchpad/dd-cat}
+DD=${DD:-/private/tmp/claude-501/s/451632176825/scratchpad/dd-cat}
 cd "$(dirname $0)/../App"
 xcodebuild -project TravelWrapped.xcodeproj -scheme TravelWrapped -destination 'platform=macOS,variant=Mac Catalyst' \
   -derivedDataPath $DD CODE_SIGN_IDENTITY=- DEVELOPMENT_TEAM= CODE_SIGN_STYLE=Manual build > $OUT.build.log 2>&1 || { grep -E "error:" $OUT.build.log | sort -u; exit 1; }

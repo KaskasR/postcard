@@ -212,17 +212,22 @@ final class GlobeAnimator {
         case .flight: return (Theme.lilac, Theme.pink)
         case .drive: return (Theme.lime, UIColor(hex: 0xF1FFB0))
         case .train: return (Theme.sky, UIColor(hex: 0xD8F1FF))
+        case .boat: return (Theme.aqua, UIColor(hex: 0xD6FFF6))
         }
     }
 }
 
 extension Transport {
     var kind: Theme.TransportKind {
-        switch self { case .flight: return .flight; case .drive: return .drive; case .train: return .train }
+        switch self { case .flight: return .flight; case .drive: return .drive; case .train: return .train; case .boat: return .boat }
     }
 
     var symbol: String {
-        switch self { case .flight: return "airplane"; case .drive: return "car.fill"; case .train: return "tram.fill" }
+        switch self { case .flight: return "airplane"; case .drive: return "car.fill"; case .train: return "tram.fill"; case .boat: return "ferry.fill" }
+    }
+
+    var title: String {
+        switch self { case .flight: return "Plane"; case .drive: return "Car"; case .train: return "Train"; case .boat: return "Boat" }
     }
 }
 

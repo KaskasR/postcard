@@ -14,6 +14,7 @@ enum Theme {
     static let pink = UIColor(hex: 0xFF9BCF)
     static let lime = UIColor(hex: 0xDDF56B)
     static let sky = UIColor(hex: 0x9EDBFF)
+    static let aqua = UIColor(hex: 0x86EAD8)
     // Text
     static let textSecondary = UIColor(hex: 0xA99BB0)
 
@@ -22,10 +23,11 @@ enum Theme {
         case .flight: return lilac
         case .drive: return lime
         case .train: return sky
+        case .boat: return aqua
         }
     }
 
-    enum TransportKind { case flight, drive, train }
+    enum TransportKind { case flight, drive, train, boat }
 }
 
 extension Color {
@@ -37,6 +39,7 @@ extension Color {
     static let pcPink = Color(Theme.pink)
     static let pcLime = Color(Theme.lime)
     static let pcSky = Color(Theme.sky)
+    static let pcAqua = Color(Theme.aqua)
     static let pcSecondary = Color(Theme.textSecondary)
     static let pcStroke = Color.white.opacity(0.08)
 }

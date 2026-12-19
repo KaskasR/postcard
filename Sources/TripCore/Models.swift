@@ -82,7 +82,7 @@ public struct PhotoPoint: Sendable, Hashable, Identifiable, Codable {
 // MARK: - Output
 
 public enum Transport: String, Sendable, Codable, CaseIterable {
-    case flight, train, drive
+    case flight, train, drive, boat
 }
 
 public enum PhotoVerdict: Sendable, Hashable {
@@ -147,6 +147,10 @@ public struct Leg: Sendable, Hashable, Identifiable {
     /// 0...1, how sure the transport guess is.
     public var confidence: Double
     public var evidence: [String]
+    /// Stable across re-analysis: last photo of the stop you left > first photo where you arrived.
+    public var key: String = ""
+    /// The user picked this transport themselves.
+    public var isUserSet = false
 }
 
 /// Days spent away from home, with the visits and legs inside.

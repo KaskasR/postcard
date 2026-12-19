@@ -66,9 +66,15 @@ public struct TripEngine: Sendable {
 
     // MARK: Pipeline
 
-    /// - Parameter rejectedPhotoIDs: photos the user said are not theirs ("Not me").
-    public func analyze(_ input: [PhotoPoint], rejectedPhotoIDs: Set<String> = []) -> TravelTimeline {
-        let verdicts = scorer.score(input)
+    /// - Parameters:
+    ///   - rejectedPhotoIDs: photos the user said are not theirs ("Not me").
+    ///   - confirmedPhotoIDs: photos the user vouched for ("I was there"); never flagged again.
+    ///   - transportOverrides: the user's own choice of transport, keyed by `Leg.key`.
+    public func analyze(_ input: [PhotoPoint], rejectedPhotoIDs: Set<String> = [],
+                        confirmedPhotoIDs: Set<String> = [],
+                        transportOverrides: [String: Transport] = [:]) -> TravelTimeline {
+        var verdicts = scorer.score(input)
+        for id in confirmedPhotoIDs where verdicts[id] != nil { verdicts[id] = .own }
         var usable = input.filter {
             if rejectedPhotoIDs.contains($0.id) { return false }
             if case .excluded = verdicts[$0.id] { return false }
@@ -82,10 +88,15 @@ public struct TripEngine: Sendable {
 
         var visits = clusterVisits(usable, verdicts: verdicts)
         let places = mergePlaces(&visits)
-        flagSingletons(&visits)
+        flagSingletons(&visits, confirmed: confirmedPhotoIDs)
         let homeByMonth = homes(visits: visits, places: places)
         absorbLocalArea(&visits, places: places, homeByMonth: homeByMonth)
-        let legs = buildLegs(visits: visits, places: places, transit: transit)
+        var legs = buildLegs(visits: visits, places: places, transit: transit)
+        for i in legs.indices {
+            if let t = transportOverrides[legs[i].key] {
+                legs[i].transport = t; legs[i].confidence = 1; legs[i].isUserSet = true
+            }
+        }
         let trips = buildTrips(visits: visits, legs: legs, places: places, homeByMonth: homeByMonth)
         let stats = summarize(visits: visits, places: places, legs: legs, trips: trips, homeByMonth: homeByMonth)
         return TravelTimeline(verdicts: verdicts, places: places, visits: visits, legs: legs,
@@ -169,8 +180,8 @@ public struct TripEngine: Sendable {
     }
 
     /// A lone photo in a far-away place with nothing around it that day is suspicious.
-    func flagSingletons(_ visits: inout [Visit]) {
-        for i in visits.indices where visits[i].photoIDs.count == 1 {
+    func flagSingletons(_ visits: inout [Visit], confirmed: Set<String> = []) {
+        for i in visits.indices where visits[i].photoIDs.count == 1 && !confirmed.contains(visits[i].photoIDs[0]) {
             let prev = i > 0 ? visits[i - 1] : nil
             let next = i + 1 < visits.count ? visits[i + 1] : nil
             let sameDayNeighbour = [prev, next].compactMap { $0 }.contains {
@@ -283,7 +294,8 @@ public struct TripEngine: Sendable {
             let (mode, confidence, evidence) = inferTransport(from: a, to: b, distanceKm: dist, transit: between)
             legs.append(Leg(id: legs.count, fromVisitID: a.id, toVisitID: b.id,
                             from: a.center, to: b.center, departure: a.end, arrival: b.start,
-                            distanceKm: dist, transport: mode, confidence: confidence, evidence: evidence))
+                            distanceKm: dist, transport: mode, confidence: confidence, evidence: evidence,
+                            key: "\(a.photoIDs.last ?? "")>\(b.photoIDs.first ?? "")"))
         }
         return legs
     }

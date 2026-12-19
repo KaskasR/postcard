@@ -3,6 +3,7 @@ import SceneKit
 import SwiftUI
 import UIKit
 import Metal
+import TripCore
 
 /// Renders the story offline, frame by frame, into a 9:16 H.264 video. Everything stays on device.
 final class VideoExporter: @unchecked Sendable {
@@ -127,6 +128,7 @@ enum FrameDump {
     static func run(to dir: URL) async {
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         let args = ProcessInfo.processInfo.arguments
+        if args.contains("-vehicles") { renderVehicles(to: dir, args: args); exit(0) }
         var style = GlobeStyle.satellite
         if let i = args.firstIndex(of: "-style"), i + 1 < args.count, let s = GlobeStyle(rawValue: args[i + 1]) { style = s }
         let timeline = DemoData.timeline(year: 2026)
@@ -162,5 +164,46 @@ enum FrameDump {
         }
         try? log.write(to: dir.appendingPathComponent("log.txt"), atomically: true, encoding: .utf8)
         exit(0)
+    }
+
+    /// Renders every vehicle of each set (or `-set name`) from a 3/4 showcase angle and
+    /// from the reel's own top-down angle over a map, as `veh-<set>-<transport>-<view>.png`.
+    @MainActor
+    static func renderVehicles(to dir: URL, args: [String]) {
+        var sets = VehicleSet.allCases
+        if let i = args.firstIndex(of: "-set"), i + 1 < args.count, let s = VehicleSet(rawValue: args[i + 1]) { sets = [s] }
+        let palette = RoutePalette.postcard
+        let renderer = SCNRenderer(device: MTLCreateSystemDefaultDevice(), options: nil)
+        for set in sets {
+            for t in Transport.allCases {
+                for view in ["hero", "reel"] {
+                    let scene = SCNScene()
+                    scene.background.contents = Theme.ink
+                    let v = Vehicles.make(t, set: set, accent: palette.accent(for: t))
+                    scene.rootNode.addChildNode(v)
+                    if view == "reel" {
+                        // Map underneath, like the video at a close zoom.
+                        let ground = SCNNode(geometry: SCNPlane(width: 6, height: 6))
+                        let m = SCNMaterial(); m.lightingModel = .lambert
+                        m.diffuse.contents = GlobeStyle.satellite.texture()
+                        m.diffuse.contentsTransform = SCNMatrix4MakeScale(0.18, 0.36, 1)
+                        ground.geometry?.firstMaterial = m
+                        ground.eulerAngles.x = -.pi / 2
+                        scene.rootNode.addChildNode(ground)
+                        if t == .flight { v.simdPosition.y = 0.35 }   // planes fly above the map
+                    }
+                    let cam = SCNNode(); cam.camera = SCNCamera(); cam.camera?.fieldOfView = 30
+                    cam.camera?.zNear = 0.01
+                    cam.simdPosition = view == "hero" ? simd_float3(1.55, 1.0, -1.75) : simd_float3(0.0, 2.6, 1.35)
+                    cam.simdLook(at: simd_float3(0, 0.12, 0), up: simd_float3(0, 1, 0), localFront: simd_float3(0, 0, -1))
+                    scene.rootNode.addChildNode(cam)
+                    GlobeKit.addLights(to: scene, cameraNode: cam, style: .satellite)
+                    renderer.scene = scene
+                    renderer.pointOfView = cam
+                    let img = renderer.snapshot(atTime: 0, with: CGSize(width: 360, height: 360), antialiasingMode: .multisampling4X)
+                    try? img.pngData()?.write(to: dir.appendingPathComponent("veh-\(set.rawValue)-\(t.rawValue)-\(view).png"))
+                }
+            }
+        }
     }
 }

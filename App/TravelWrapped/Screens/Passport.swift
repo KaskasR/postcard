@@ -53,16 +53,17 @@ enum PassportData {
     static let continents = ["North America", "South America", "Europe", "Africa", "Asia", "Oceania", "Antarctica"]
 
     /// Rough per-passenger CO₂ in kg (UK DEFRA-style factors).
-    static func carbonKg(_ tl: TravelTimeline) -> (flight: Double, drive: Double, train: Double) {
-        var f = 0.0, d = 0.0, t = 0.0
+    static func carbonKg(_ tl: TravelTimeline) -> (flight: Double, drive: Double, train: Double, boat: Double) {
+        var f = 0.0, d = 0.0, t = 0.0, b = 0.0
         for leg in tl.legs where tl.trips.contains(where: { $0.legIDs.contains(leg.id) }) {
             switch leg.transport {
             case .flight: f += leg.distanceKm * (leg.distanceKm < 3700 ? 0.15 : 0.11)
             case .drive: d += leg.distanceKm * 0.17
             case .train: t += leg.distanceKm * 0.035
+            case .boat: b += leg.distanceKm * 0.11
             }
         }
-        return (f, d, t)
+        return (f, d, t, b)
     }
 
     enum DayKind { case home, away, travel }
@@ -402,9 +403,9 @@ struct AwayCalendar: View {
 }
 
 struct CarbonCard: View {
-    let kg: (flight: Double, drive: Double, train: Double)
+    let kg: (flight: Double, drive: Double, train: Double, boat: Double)
     var body: some View {
-        let total = kg.flight + kg.drive + kg.train
+        let total = kg.flight + kg.drive + kg.train + kg.boat
         VStack(alignment: .leading, spacing: 12) {
             HStack(alignment: .firstTextBaseline) {
                 Text(total >= 1000 ? String(format: "%.1f t", total / 1000) : "\(Int(total)) kg").font(.pcDisplay(30))
@@ -417,11 +418,13 @@ struct CarbonCard: View {
                     bar(kg.flight, total, .pcLilac, geo.size.width)
                     bar(kg.drive, total, .pcLime, geo.size.width)
                     bar(kg.train, total, .pcSky, geo.size.width)
+                    bar(kg.boat, total, .pcAqua, geo.size.width)
                 }
             }
             .frame(height: 12)
             HStack(spacing: 14) {
                 row("airplane", .pcLilac, kg.flight); row("car.fill", .pcLime, kg.drive); row("tram.fill", .pcSky, kg.train)
+                if kg.boat > 0 { row("ferry.fill", .pcAqua, kg.boat) }
             }
             Text("About what \(max(Int((total / 21).rounded()), 0).formatted()) trees soak up in a year. Per-passenger estimate from distance only.")
                 .font(.system(.caption, design: .rounded)).foregroundStyle(Color.pcSecondary)

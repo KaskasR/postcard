@@ -1,6 +1,7 @@
 import SceneKit
 import UIKit
 import simd
+import TripCore
 
 /// Small 3D models built from SceneKit primitives, so they're crisp at any size and need
 /// no asset files. All share one look: glossy white body, accent in the route's colour.
@@ -43,7 +44,7 @@ enum Vehicles {
         return m
     }
 
-    private static func node(_ g: SCNGeometry, _ m: SCNMaterial, _ pos: simd_float3 = .zero) -> SCNNode {
+    static func node(_ g: SCNGeometry, _ m: SCNMaterial, _ pos: simd_float3 = .zero) -> SCNNode {
         g.materials = [m]
         let n = SCNNode(geometry: g)
         n.simdPosition = pos
@@ -113,7 +114,7 @@ enum Vehicles {
     }
 
     /// A planform path (x = span, y = forward) extruded thin and laid flat.
-    private static func flatShape(_ path: UIBezierPath, thickness: CGFloat, material: SCNMaterial, position: simd_float3) -> SCNNode {
+    static func flatShape(_ path: UIBezierPath, thickness: CGFloat, material: SCNMaterial, position: simd_float3) -> SCNNode {
         path.flatness = 0.002
         let shape = SCNShape(path: path, extrusionDepth: thickness)
         shape.chamferRadius = thickness * 0.35
@@ -168,6 +169,51 @@ enum Vehicles {
         root.addChildNode(node(SCNBox(width: 0.355, height: 0.07, length: 1.25, chamferRadius: 0.03), glassMaterial(), simd_float3(0, 0.27, 0.2)))
         root.addChildNode(node(SCNBox(width: 0.36, height: 0.035, length: 1.35, chamferRadius: 0.015), acc, simd_float3(0, 0.15, 0.2)))
         return root
+    }
+
+    // MARK: Boat
+
+    static func boat(accent: UIColor = Theme.aqua) -> SCNNode {
+        let root = SCNNode()
+        let body = bodyMaterial(), acc = accentMaterial(accent)
+        // Hull: a pointed planform extruded, sitting low in the water.
+        let hull = UIBezierPath()
+        hull.move(to: CGPoint(x: 0, y: 0.5))
+        hull.addQuadCurve(to: CGPoint(x: 0.22, y: 0.05), controlPoint: CGPoint(x: 0.21, y: 0.33))
+        hull.addLine(to: CGPoint(x: 0.2, y: -0.42))
+        hull.addQuadCurve(to: CGPoint(x: -0.2, y: -0.42), controlPoint: CGPoint(x: 0, y: -0.5))
+        hull.addLine(to: CGPoint(x: -0.22, y: 0.05))
+        hull.addQuadCurve(to: CGPoint(x: 0, y: 0.5), controlPoint: CGPoint(x: -0.21, y: 0.33))
+        hull.close()
+        root.addChildNode(flatShape(hull, thickness: 0.16, material: body, position: simd_float3(0, 0.08, 0)))
+        // Accent waterline band.
+        root.addChildNode(flatShape(hull, thickness: 0.04, material: acc, position: simd_float3(0, 0.02, 0)))
+        // Cabin and bridge.
+        root.addChildNode(node(SCNBox(width: 0.28, height: 0.12, length: 0.42, chamferRadius: 0.04), body, simd_float3(0, 0.22, 0.05)))
+        root.addChildNode(node(SCNBox(width: 0.29, height: 0.045, length: 0.36, chamferRadius: 0.02), glassMaterial(), simd_float3(0, 0.24, 0.05)))
+        root.addChildNode(node(SCNBox(width: 0.2, height: 0.08, length: 0.18, chamferRadius: 0.03), body, simd_float3(0, 0.32, 0.12)))
+        // Funnel in the accent colour.
+        let funnel = node(SCNCylinder(radius: 0.045, height: 0.14), acc, simd_float3(0, 0.4, 0.2))
+        root.addChildNode(funnel)
+        return root
+    }
+
+    // MARK: Sets
+
+    /// The model for a transport in the chosen set, tinted with the palette's accent.
+    static func make(_ transport: Transport, set: VehicleSet, accent: UIColor) -> SCNNode {
+        switch set {
+        case .classic:
+            switch transport {
+            case .flight: return plane(accent: accent)
+            case .drive: return car(accent: accent)
+            case .train: return train(accent: accent)
+            case .boat: return boat(accent: accent)
+            }
+        case .toy: return ToyVehicles.make(transport, accent: accent)
+        case .paper: return PaperVehicles.make(transport, accent: accent)
+        case .retro: return RetroVehicles.make(transport, accent: accent)
+        }
     }
 
     // MARK: Shadow

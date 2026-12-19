@@ -87,6 +87,8 @@ enum DemoPhotos {
                 hills.addLine(to: CGPoint(x: x, y: size.height * CGFloat(0.62 + rng.unit() * 0.14)))
             }
             hills.addLine(to: CGPoint(x: size.width, y: size.height)); hills.close(); hills.fill()
+            // Label thumbnails only: big images get titles drawn over them by the app.
+            guard max(size.width, size.height) <= 400 else { return }
             let p = NSMutableParagraphStyle(); p.alignment = .center
             let font = UIFont.systemFont(ofSize: size.width * 0.11, weight: .heavy)
             (city as NSString).draw(in: CGRect(x: 0, y: size.height * 0.72, width: size.width, height: size.width * 0.16),

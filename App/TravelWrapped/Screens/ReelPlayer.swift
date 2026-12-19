@@ -49,23 +49,31 @@ struct ReelPlayerView: View {
 
     var body: some View {
         ZStack {
-            Color.black.ignoresSafeArea()
-            GlobePreview(story: story, style: style, clock: clock)
-                .id(style)
-                .ignoresSafeArea()
-            TimelineView(.animation(paused: !clock.isPlaying)) { ctx in
-                ReelHUD(frame: story.frame(at: clock.t(at: ctx.date)), story: story, photos: photos, showsWatermark: false)
-            }
-            .ignoresSafeArea()
-            VStack {
+            PCBackground()
+            VStack(spacing: 14) {
                 topBar
-                Spacer()
+                // The video itself, at its real 9:16 shape: what you see is what you export.
+                GeometryReader { geo in
+                    let w = min(geo.size.width, geo.size.height * 9 / 16)
+                    ZStack {
+                        GlobePreview(story: story, style: style, clock: clock)
+                            .id(style)
+                        TimelineView(.animation(paused: !clock.isPlaying)) { ctx in
+                            ReelHUD(frame: story.frame(at: clock.t(at: ctx.date)), story: story, photos: photos)
+                        }
+                    }
+                    .frame(width: w, height: w * 16 / 9)
+                    .clipShape(RoundedRectangle(cornerRadius: 26, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: 26, style: .continuous).stroke(Color.white.opacity(0.1), lineWidth: 1))
+                    .shadow(color: .black.opacity(0.5), radius: 20, y: 10)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .onTapGesture { clock.isPlaying ? clock.pause() : clock.play() }
+                }
                 bottomBar
             }
             if let p = exportProgress { exportOverlay(p) }
         }
-        .statusBarHidden()
-        .task { photos = await Self.loadPhotos(story) }
+        .task { photos = await Self.loadPhotos(story); clock.restart() }
         .alert("Export failed", isPresented: Binding(get: { exportError != nil }, set: { if !$0 { exportError = nil } })) {
             Button("OK") { exportError = nil }
         } message: { Text(exportError ?? "") }
@@ -83,20 +91,22 @@ struct ReelPlayerView: View {
         HStack {
             CircleIconButton(systemName: "xmark") { exportTask?.cancel(); dismiss() }
             Spacer()
+            Text(story.title).font(.system(.headline, design: .rounded, weight: .bold)).lineLimit(1)
+            Spacer()
             Menu {
                 Picker("Map", selection: $styleRaw) {
                     ForEach(GlobeStyle.allCases) { s in Text(s.title).tag(s.rawValue) }
                 }
             } label: {
-                Label(style.title, systemImage: "globe.europe.africa.fill")
-                    .font(.system(.subheadline, design: .rounded, weight: .semibold))
-                    .padding(.horizontal, 14).frame(height: 40)
-                    .background(Capsule().fill(Color.pcInk.opacity(0.55)))
-                    .overlay(Capsule().stroke(Color.white.opacity(0.14), lineWidth: 1))
+                Image(systemName: "globe.europe.africa.fill")
+                    .font(.system(size: 16, weight: .bold))
+                    .frame(width: 40, height: 40)
+                    .background(Circle().fill(Color.pcInk.opacity(0.55)))
+                    .overlay(Circle().stroke(Color.white.opacity(0.14), lineWidth: 1))
             }
             .foregroundStyle(.white)
         }
-        .padding(.horizontal, 18).padding(.top, 8)
+        .padding(.horizontal, 18).padding(.top, 4)
     }
 
     private var bottomBar: some View {
@@ -136,9 +146,7 @@ struct ReelPlayerView: View {
                 }
             }
         }
-        .padding(16)
-        .pcGlass(radius: 30)
-        .padding(.horizontal, 14).padding(.bottom, 8)
+        .padding(.horizontal, 18).padding(.bottom, 4)
     }
 
     private func exportOverlay(_ p: Double) -> some View {

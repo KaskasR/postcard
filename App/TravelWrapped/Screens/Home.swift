@@ -76,7 +76,7 @@ struct HomeView: View {
                 }
             } label: {
                 HStack(spacing: 4) {
-                    Text(String(model.year))
+                    Text(String(model.year)).lineLimit(1).fixedSize()
                     Image(systemName: "chevron.down").font(.caption.bold())
                 }
                 .font(.system(.subheadline, design: .rounded, weight: .bold))

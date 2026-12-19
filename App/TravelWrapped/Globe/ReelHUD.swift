@@ -125,7 +125,7 @@ struct ReelHUD: View {
             }
         }
         .padding(22 * u)
-        .background(RoundedRectangle(cornerRadius: 28 * u, style: .continuous).fill(Color.pcInk.opacity(0.72)))
+        .background(RoundedRectangle(cornerRadius: 28 * u, style: .continuous).fill(Color.pcInk.opacity(0.86)))
         .overlay(RoundedRectangle(cornerRadius: 28 * u, style: .continuous).stroke(Color.white.opacity(0.12), lineWidth: 1))
         .padding(.horizontal, 30 * u)
         .scaleEffect(0.94 + 0.06 * frame.outroAlpha)

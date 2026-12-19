@@ -139,12 +139,9 @@ enum GlobeKit {
         camera.fieldOfView = 40
         camera.zNear = 0.005
         camera.zFar = 60
-        camera.wantsHDR = true
-        camera.bloomIntensity = 0.9
-        camera.bloomThreshold = 0.75
-        camera.bloomBlurRadius = 10
-        camera.vignettingIntensity = 0.35
-        camera.vignettingPower = 0.8
+        // No HDR/bloom: it renders differently on device, simulator and offline export, and
+        // costs GPU time. The glow tube around each route gives the glow instead.
+        camera.wantsHDR = false
         let node = SCNNode()
         node.camera = camera
         return node
@@ -307,6 +304,9 @@ struct GlobePath {
 
 enum Tube {
     /// A round tube along `points`. Vertex colours fade from `startColor` to `endColor`.
+    /// With `radius: 0` the vertices sit on the centre line and a shader modifier pushes
+    /// them out along their normals by the material's `lineWidth`, so the on-screen
+    /// thickness can follow the camera every frame without rebuilding geometry.
     static func geometry(_ points: [simd_float3], radius: Float, sides: Int = 8,
                          startColor: UIColor, endColor: UIColor) -> SCNGeometry? {
         guard points.count >= 2 else { return nil }
@@ -350,20 +350,31 @@ enum Tube {
         return SCNGeometry(sources: [vs, ns, cs], elements: [el])
     }
 
-    static func coreMaterial() -> SCNMaterial {
+    static let widthModifier = """
+    #pragma arguments
+    float lineWidth;
+    #pragma body
+    _geometry.position.xyz += _geometry.normal * lineWidth;
+    """
+
+    static func coreMaterial(width: Float = 0.002) -> SCNMaterial {
         let m = SCNMaterial()
         m.lightingModel = .constant
         m.diffuse.contents = UIColor.white
+        m.shaderModifiers = [.geometry: widthModifier]
+        m.setValue(NSNumber(value: width), forKey: "lineWidth")
         return m
     }
 
-    static func glowMaterial() -> SCNMaterial {
+    static func glowMaterial(width: Float = 0.006) -> SCNMaterial {
         let m = SCNMaterial()
         m.lightingModel = .constant
         m.diffuse.contents = UIColor.white
-        m.transparency = 0.22
+        m.transparency = 0.11
         m.blendMode = .add
         m.writesToDepthBuffer = false
+        m.shaderModifiers = [.geometry: widthModifier]
+        m.setValue(NSNumber(value: width), forKey: "lineWidth")
         return m
     }
 }

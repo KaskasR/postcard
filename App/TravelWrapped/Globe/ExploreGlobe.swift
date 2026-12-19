@@ -24,9 +24,11 @@ final class ExploreGlobe: NSObject, SCNSceneRendererDelegate {
     private var pinNodes: [Int: SCNNode] = [:]
     private var labelNodes: [Int: SCNNode] = [:]
     private var selected: Int?
+    private let coreMaterial = Tube.coreMaterial()
+    private let glowMaterial = Tube.glowMaterial()
 
     // Camera state (degrees / globe radii).
-    private var lat: Double = 25, lon: Double = -40, distance: Double = 3.2
+    private var lat: Double = 25, lon: Double = -40, distance: Double = 2.75
     private var velLat: Double = 0, velLon: Double = 0
     private var flight: (from: (Double, Double, Double), to: (Double, Double, Double), start: TimeInterval, duration: Double)?
     private var lastTime: TimeInterval = 0
@@ -38,7 +40,9 @@ final class ExploreGlobe: NSObject, SCNSceneRendererDelegate {
         scene.background.contents = GlobeKit.starfield
         scene.rootNode.addChildNode(GlobeKit.makeEarth(style: style))
         GlobeKit.addLights(to: scene, cameraNode: cameraNode, style: style)
-        cameraNode.camera?.vignettingIntensity = 0.15
+        // Fit the globe to the screen's width (phones are tall and narrow).
+        cameraNode.camera?.projectionDirection = .horizontal
+        cameraNode.camera?.fieldOfView = 44
         scene.rootNode.addChildNode(cameraNode)
 
         // Routes.
@@ -47,10 +51,10 @@ final class ExploreGlobe: NSObject, SCNSceneRendererDelegate {
                 ? GlobePath.flight(from: leg.from, to: leg.to, km: leg.distanceKm)
                 : GlobePath.ground(from: leg.from, to: leg.to, route: routes[leg.id])
             let (c0, c1) = GlobeAnimator.colors(for: leg.transport)
-            let core = SCNNode(geometry: Tube.geometry(path.points, radius: 0.0018, sides: 6, startColor: c0, endColor: c1))
-            core.geometry?.firstMaterial = Tube.coreMaterial()
-            let glow = SCNNode(geometry: Tube.geometry(path.points, radius: 0.0055, sides: 8, startColor: c0, endColor: c1))
-            glow.geometry?.firstMaterial = Tube.glowMaterial()
+            let core = SCNNode(geometry: Tube.geometry(path.points, radius: 0, sides: 6, startColor: c0, endColor: c1))
+            core.geometry?.firstMaterial = coreMaterial
+            let glow = SCNNode(geometry: Tube.geometry(path.points, radius: 0, sides: 8, startColor: c0, endColor: c1))
+            glow.geometry?.firstMaterial = glowMaterial
             scene.rootNode.addChildNode(glow); scene.rootNode.addChildNode(core)
         }
 
@@ -126,7 +130,7 @@ final class ExploreGlobe: NSObject, SCNSceneRendererDelegate {
         plane.firstMaterial = m
         let node = SCNNode(geometry: plane)
         let holder = SCNNode()
-        node.simdPosition = simd_float3(0, 0.018, 0)   // above the pin, in screen space (billboard)
+        node.simdPosition = simd_float3(0, 0.026, 0)   // above the pin, in screen space (billboard)
         holder.addChildNode(node)
         holder.constraints = [SCNBillboardConstraint()]
         holder.renderingOrder = 20
@@ -153,7 +157,7 @@ final class ExploreGlobe: NSObject, SCNSceneRendererDelegate {
         lock.lock(); defer { lock.unlock() }
         flight = nil
         if began { pinchStart = distance }
-        distance = min(max(pinchStart / Double(scale), 1.12), 5.5)
+        distance = min(max(pinchStart / Double(scale), 1.08), 6)
     }
     private var pinchStart: Double = 3
 
@@ -232,8 +236,11 @@ final class ExploreGlobe: NSObject, SCNSceneRendererDelegate {
         let n = GlobeKit.vector(c)
         cameraNode.simdPosition = n * Float(distance)
         cameraNode.simdLook(at: .zero, up: simd_float3(0, 1, 0), localFront: simd_float3(0, 0, -1))
+        let w = GlobeAnimator.lineWidth(altitude: Float(distance - 1)) * 0.8
+        coreMaterial.setValue(NSNumber(value: w), forKey: "lineWidth")
+        glowMaterial.setValue(NSNumber(value: w * 2.6), forKey: "lineWidth")
         // Pins and labels keep a constant on-screen size; labels show when zoomed in enough.
-        let s = Float(min(max((distance - 1) / 0.55, 0.35), 4.5))
+        let s = Float(min(max((distance - 1) / 0.75, 0.15), 3.4))
         for (id, node) in pinNodes {
             let big: Float = id == selected ? 1.5 : 1
             node.simdScale = simd_float3(repeating: s * big)
@@ -241,9 +248,9 @@ final class ExploreGlobe: NSObject, SCNSceneRendererDelegate {
         for (id, node) in labelNodes {
             node.simdScale = simd_float3(repeating: s)
             let pin = pins.first { $0.placeID == id }
-            let show = id == selected || distance < 2.1 || (pin?.isHome == true && distance < 3.4)
+            let show = id == selected || distance < 2.2 || (pin?.isHome == true && distance < 3.6)
             node.opacity = show ? 1 : 0
-            node.simdPosition = simd_normalize(node.simdPosition) * (1.0 + 0.026 * s)
+            node.simdPosition = simd_normalize(node.simdPosition) * (1.0 + 0.024 * s)
         }
     }
 }

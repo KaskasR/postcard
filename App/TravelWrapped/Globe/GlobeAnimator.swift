@@ -27,6 +27,9 @@ final class GlobeAnimator {
     private var vehicles: [Transport: SCNNode] = [:]
     private let shadow = Vehicles.shadow()
     private let track: CameraTrack
+    // Shared by every route, so one value per frame sets all line widths.
+    private let coreMaterial = Tube.coreMaterial()
+    private let glowMaterial = Tube.glowMaterial()
 
     init(story: Story, style: GlobeStyle = .current) {
         self.story = story
@@ -139,6 +142,9 @@ final class GlobeAnimator {
             }
         }
         homeMarker.simdScale = simd_float3(repeating: cam.markerScale)
+        let width = Self.lineWidth(altitude: cam.altitude)
+        coreMaterial.setValue(NSNumber(value: width), forKey: "lineWidth")
+        glowMaterial.setValue(NSNumber(value: width * 2.8), forKey: "lineWidth")
 
         // Vehicle.
         for v in vehicles.values { v.isHidden = true }
@@ -155,7 +161,7 @@ final class GlobeAnimator {
                 // Flatten the tangent onto the local horizon for ground vehicles.
                 var forward = tangent
                 if leg.transport != .flight { forward = simd_normalize(tangent - up * simd_dot(tangent, up)) }
-                let size = (leg.transport == .flight ? 0.055 : 0.04) * cam.altitude * pop
+                let size = (leg.transport == .flight ? 0.06 : 0.05) * cam.altitude * pop
                 vehicle.isHidden = false
                 vehicle.simdScale = simd_float3(repeating: size)
                 vehicle.simdPosition = pos + up * (leg.transport == .flight ? 0.0 : 0.0005)
@@ -192,12 +198,14 @@ final class GlobeAnimator {
         let leg = story.legs[i]
         let pts = paths[i].prefix(fraction)
         let (c0, c1) = Self.colors(for: leg.transport)
-        let isFlight = leg.transport == .flight
-        core.geometry = Tube.geometry(pts, radius: isFlight ? 0.0022 : 0.0019, sides: 6, startColor: c0, endColor: c1)
-        core.geometry?.firstMaterial = Tube.coreMaterial()
-        glow.geometry = Tube.geometry(pts, radius: isFlight ? 0.0075 : 0.006, sides: 8, startColor: c0, endColor: c1)
-        glow.geometry?.firstMaterial = Tube.glowMaterial()
+        core.geometry = Tube.geometry(pts, radius: 0, sides: 6, startColor: c0, endColor: c1)
+        core.geometry?.firstMaterial = coreMaterial
+        glow.geometry = Tube.geometry(pts, radius: 0, sides: 8, startColor: c0, endColor: c1)
+        glow.geometry?.firstMaterial = glowMaterial
     }
+
+    /// Route line half-width in globe units for a camera height: roughly constant on screen.
+    static func lineWidth(altitude h: Float) -> Float { 0.0003 + 0.0015 * h }
 
     static func colors(for transport: Transport) -> (UIColor, UIColor) {
         switch transport {
@@ -242,7 +250,7 @@ struct CameraTrack {
         rawFocus.reserveCapacity(n); rawHeight.reserveCapacity(n)
 
         let first = story.legs.first.map { GlobeKit.vector($0.from) } ?? simd_float3(0, 0.4, 1)
-        let introStart = simd_normalize(simd_quatf(angle: -1.1, axis: simd_float3(0, 1, 0)).act(first) + simd_float3(0, -0.25, 0))
+        let introStart = simd_normalize(simd_quatf(angle: -0.9, axis: simd_float3(0, 1, 0)).act(first))
         let allStops = story.legs.map { GlobeKit.vector($0.to) } + [first]
         var centroid = allStops.reduce(simd_float3.zero, +)
         centroid = simd_length(centroid) < 1e-3 ? first : simd_normalize(centroid)
@@ -264,7 +272,7 @@ struct CameraTrack {
                 let p = Float(Story.ease(t / story.intro))
                 fcs = simd_normalize(GlobeKit.slerp(introStart, first, p))
                 let h0 = story.legs.first.map(base) ?? 1
-                h = 3.4 + (h0 - 3.4) * p
+                h = 2.8 + (h0 - 2.8) * p
             } else if t >= lastEnd {
                 let p = Float(Story.ease((t - lastEnd) / 2.0))
                 let swing = simd_quatf(angle: Float(t - lastEnd) * 0.18, axis: simd_float3(0, 1, 0))
@@ -316,7 +324,8 @@ struct CameraTrack {
         var north = simd_float3(0, 1, 0) - fc * fc.y
         if simd_length(north) < 1e-3 { north = simd_float3(0, 0, -1) }
         north = simd_normalize(north)
-        let tilt = 0.32 * h
+        // ~20° tilt close up, flattening out higher up so the globe stays centred.
+        let tilt = 0.32 * h / (1 + 1.1 * h)
         let eyeDir = simd_normalize(fc * cos(tilt) - north * sin(tilt))
         let position = eyeDir * (1 + h)
         return Pose(position: position, target: fc, up: north, altitude: h,

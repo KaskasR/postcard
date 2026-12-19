@@ -42,7 +42,7 @@ struct TripRow: View {
                 .frame(width: 78, height: 78)
                 .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
             VStack(alignment: .leading, spacing: 4) {
-                Text("TRIP \(index) · \(summary.trip.daysAway) DAYS").font(.caption2.weight(.heavy)).tracking(1).foregroundStyle(Color.pcLilac)
+                Text("TRIP \(index) · \(summary.trip.daysAway) DAY\(summary.trip.daysAway == 1 ? "" : "S")").font(.caption2.weight(.heavy)).tracking(1).foregroundStyle(Color.pcLilac)
                 Text(summary.title).font(.system(.headline, design: .rounded, weight: .bold)).lineLimit(1)
                 Text(summary.trip.start.pcRange(to: summary.trip.end)).font(.caption).foregroundStyle(Color.pcSecondary)
                 HStack(spacing: 6) {
@@ -106,7 +106,7 @@ struct TripDetailView: View {
                         Spacer()
                         Text(summary.flags.joined(separator: " ")).font(.title3)
                         Text(summary.title).font(.pcDisplay(30)).lineLimit(2)
-                        Text(trip.start.pcRange(to: trip.end) + " · \(trip.daysAway) days")
+                        Text(trip.start.pcRange(to: trip.end) + " · \(trip.daysAway) day\(trip.daysAway == 1 ? "" : "s")")
                             .font(.subheadline.weight(.semibold)).foregroundStyle(.white.opacity(0.8))
                     }
                     .padding(20)

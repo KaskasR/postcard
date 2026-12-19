@@ -137,8 +137,9 @@ struct PlaceDetailView: View {
                 }
                 HStack(spacing: 10) {
                     StatTile(value: "\(stays.count)", label: stays.count == 1 ? "stay" : "stays", systemImage: "calendar", tint: .pcLilac)
-                    StatTile(value: "\(stays.reduce(0) { $0 + $1.photoIDs.count })", label: "photos", systemImage: "photo.fill", tint: .pcPink)
-                    StatTile(value: "\(days(stays))", label: "days", systemImage: "sun.max.fill", tint: .pcLime)
+                    let photos = stays.reduce(0) { $0 + $1.photoIDs.count }, d = days(stays)
+                    StatTile(value: "\(photos)", label: photos == 1 ? "photo" : "photos", systemImage: "photo.fill", tint: .pcPink)
+                    StatTile(value: "\(d)", label: d == 1 ? "day" : "days", systemImage: "sun.max.fill", tint: .pcLime)
                 }
                 ForEach(stays.reversed()) { stay in
                     VStack(alignment: .leading, spacing: 10) {

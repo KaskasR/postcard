@@ -105,14 +105,17 @@ struct LibraryPhoto: View {
     @State private var image: UIImage?
 
     var body: some View {
-        ZStack {
-            Color.pcRaised
-            if let image {
-                Image(uiImage: image).resizable().aspectRatio(contentMode: contentMode)
-                    .transition(.opacity)
+        // The base colour decides the size; the photo is an overlay so a portrait or
+        // panorama never grows the cell it sits in.
+        Color.pcRaised
+            .overlay {
+                if let image {
+                    Image(uiImage: image).resizable().aspectRatio(contentMode: contentMode)
+                        .transition(.opacity)
+                }
             }
-        }
-        .clipped()
+            .clipped()
+            .contentShape(Rectangle())
         .task(id: id) {
             guard let id else { return }
             let scale = UIScreen.main.scale

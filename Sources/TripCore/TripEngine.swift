@@ -1,0 +1,369 @@
+import Foundation
+
+/// Optional airport lookup (for example backed by the OurAirports dataset).
+public protocol AirportIndex: Sendable {
+    /// Nearest airport within `radiusKm`, if any.
+    func airport(near c: Coordinate, radiusKm: Double) -> Airport?
+}
+
+public struct Airport: Sendable, Hashable, Codable {
+    public var code: String
+    public var name: String
+    public var coordinate: Coordinate
+    public init(code: String, name: String, coordinate: Coordinate) {
+        self.code = code; self.name = name; self.coordinate = coordinate
+    }
+}
+
+/// Simple in-memory airport index; fine for a few thousand airports.
+public struct ListAirportIndex: AirportIndex {
+    public var airports: [Airport]
+    public init(_ airports: [Airport]) { self.airports = airports }
+    public func airport(near c: Coordinate, radiusKm: Double) -> Airport? {
+        airports
+            .map { ($0, $0.coordinate.distanceKm(to: c)) }
+            .filter { $0.1 <= radiusKm }
+            .min { $0.1 < $1.1 }?.0
+    }
+}
+
+/// Turns a year of photo points into visits, places, legs (with transport) and trips.
+public struct TripEngine: Sendable {
+    public struct Config: Sendable {
+        /// Photos within this distance of the running visit centre join the visit (city scale).
+        public var visitRadiusKm = 30.0
+        /// Visits to the same area across the year collapse into one place.
+        public var placeMergeRadiusKm = 40.0
+        /// Moves shorter than this are local and do not become legs.
+        public var minLegKm = 50.0
+        /// Further than this from home counts as being away on a trip.
+        public var awayFromHomeKm = 100.0
+        /// In-air evidence from a single photo.
+        public var flightAltitudeM = 3000.0
+        public var flightSpeedMps = 100.0  // 360 km/h: faster than any normal train
+        public var driveSpeedRangeMps: ClosedRange<Double> = 8...40
+        public var trainSpeedRangeMps: ClosedRange<Double> = 41...99
+        /// Average door-to-door speed no car keeps up.
+        public var flightImpliedSpeedKmh = 150.0
+        public var alwaysFlightKm = 800.0
+        public var alwaysDriveKm = 500.0
+        public var airportRadiusKm = 4.0
+        public init() {}
+    }
+
+    public var config: Config
+    public var scorer: ForeignPhotoScorer
+    public var airports: AirportIndex?
+    public var calendar: Calendar
+
+    public init(config: Config = Config(), scorer: ForeignPhotoScorer = ForeignPhotoScorer(),
+                airports: AirportIndex? = nil, calendar: Calendar = .current) {
+        self.config = config; self.scorer = scorer; self.airports = airports; self.calendar = calendar
+    }
+
+    // MARK: Pipeline
+
+    public func analyze(_ input: [PhotoPoint], rejectedVisitIDs: Set<Int> = []) -> TravelTimeline {
+        let verdicts = scorer.score(input)
+        var usable = input.filter {
+            if case .excluded = verdicts[$0.id] { return false }
+            return true
+        }.sorted { $0.date < $1.date }
+
+        // Transit photos (plane window, highway) are evidence about legs, not stays.
+        let transit = usable.filter { isInAir($0) || isMovingFast($0) }
+        let transitIDs = Set(transit.map(\.id))
+        usable.removeAll { transitIDs.contains($0.id) }
+
+        var visits = clusterVisits(usable, verdicts: verdicts)
+        visits.removeAll { rejectedVisitIDs.contains($0.id) }
+        let places = mergePlaces(&visits)
+        flagSingletons(&visits)
+        let homeByMonth = homes(visits: visits, places: places)
+        let legs = buildLegs(visits: visits, places: places, transit: transit)
+        let trips = buildTrips(visits: visits, legs: legs, places: places, homeByMonth: homeByMonth)
+        let stats = summarize(visits: visits, places: places, legs: legs, trips: trips, homeByMonth: homeByMonth)
+        return TravelTimeline(verdicts: verdicts, places: places, visits: visits, legs: legs,
+                              trips: trips, homeByMonth: homeByMonth, stats: stats)
+    }
+
+    // MARK: Visits
+
+    func isInAir(_ p: PhotoPoint) -> Bool {
+        if let alt = p.altitude, alt >= config.flightAltitudeM { return true }
+        if let s = p.speed, s >= config.flightSpeedMps { return true }
+        return false
+    }
+
+    func isMovingFast(_ p: PhotoPoint) -> Bool {
+        guard let s = p.speed else { return false }
+        return config.driveSpeedRangeMps.contains(s) || config.trainSpeedRangeMps.contains(s)
+    }
+
+    /// Sequential stay clustering: walk photos in time order, keep extending the current
+    /// visit while photos stay within `visitRadiusKm` of its running centre.
+    func clusterVisits(_ points: [PhotoPoint], verdicts: [String: PhotoVerdict]) -> [Visit] {
+        var visits: [Visit] = []
+        var current: [PhotoPoint] = []
+        var center = Coordinate(0, 0)
+
+        func close() {
+            guard !current.isEmpty else { return }
+            let doubtful = current.filter { if case .needsReview = verdicts[$0.id] { return true }; return false }
+            var reasons: [String] = []
+            if Double(doubtful.count) / Double(current.count) > 0.5 {
+                reasons.append("most photos here may not be yours")
+            }
+            visits.append(Visit(id: visits.count, placeID: -1, center: center,
+                                start: current.first!.date, end: current.last!.date,
+                                photoIDs: current.map(\.id), needsReview: !reasons.isEmpty,
+                                reviewReasons: reasons))
+            current = []
+        }
+
+        for p in points {
+            if current.isEmpty || center.distanceKm(to: p.coordinate) <= config.visitRadiusKm {
+                current.append(p)
+                center = Coordinate.centroid(of: current.map(\.coordinate))
+            } else {
+                close()
+                current = [p]
+                center = p.coordinate
+            }
+        }
+        close()
+        return visits
+    }
+
+    /// Greedy merge of visit centres into places (largest visits seed places first).
+    func mergePlaces(_ visits: inout [Visit]) -> [Place] {
+        var places: [Place] = []
+        var members: [[Int]] = []
+        let order = visits.indices.sorted { visits[$0].photoIDs.count > visits[$1].photoIDs.count }
+        for i in order {
+            if let p = places.firstIndex(where: { $0.center.distanceKm(to: visits[i].center) <= config.placeMergeRadiusKm }) {
+                members[p].append(i)
+            } else {
+                places.append(Place(id: places.count, center: visits[i].center, name: nil))
+                members.append([i])
+            }
+        }
+        for (pid, idxs) in members.enumerated() {
+            for i in idxs { visits[i].placeID = pid }
+            // Weight the place centre by photo count.
+            let coords = idxs.flatMap { i in Array(repeating: visits[i].center, count: max(1, min(visits[i].photoIDs.count, 50))) }
+            places[pid].center = Coordinate.centroid(of: coords)
+        }
+        return places
+    }
+
+    /// A lone photo in a far-away place with nothing around it that day is suspicious.
+    func flagSingletons(_ visits: inout [Visit]) {
+        for i in visits.indices where visits[i].photoIDs.count == 1 {
+            let prev = i > 0 ? visits[i - 1] : nil
+            let next = i + 1 < visits.count ? visits[i + 1] : nil
+            let sameDayNeighbour = [prev, next].compactMap { $0 }.contains {
+                abs($0.end.timeIntervalSince(visits[i].start)) < 12 * 3600
+                    || abs($0.start.timeIntervalSince(visits[i].end)) < 12 * 3600
+            }
+            let neighbourPlaces = Set([prev?.placeID, next?.placeID].compactMap { $0 })
+            let farFromNeighbours = [prev, next].compactMap { $0 }.allSatisfy {
+                $0.center.distanceKm(to: visits[i].center) > config.awayFromHomeKm
+            }
+            if farFromNeighbours && !neighbourPlaces.contains(visits[i].placeID) && !sameDayNeighbour {
+                visits[i].needsReview = true
+                visits[i].reviewReasons.append("only one photo here, nothing around it")
+            }
+        }
+    }
+
+    // MARK: Home
+
+    func monthKey(_ d: Date) -> String {
+        let c = calendar.dateComponents([.year, .month], from: d)
+        return String(format: "%04d-%02d", c.year ?? 0, c.month ?? 0)
+    }
+
+    /// Day-by-day location: each day belongs to the place of its last photo, and days with
+    /// no photos carry forward the previous place. Home for a month = place with most days.
+    func dayTimeline(_ visits: [Visit]) -> [(day: Date, placeID: Int)] {
+        guard let first = visits.first, let last = visits.last else { return [] }
+        var lastPlaceOfDay: [Date: Int] = [:]
+        for v in visits {
+            lastPlaceOfDay[calendar.startOfDay(for: v.end)] = v.placeID
+            // A multi-day stay covers its whole span.
+            var d = calendar.startOfDay(for: v.start)
+            while d < calendar.startOfDay(for: v.end) {
+                if lastPlaceOfDay[d] == nil { lastPlaceOfDay[d] = v.placeID }
+                d = calendar.date(byAdding: .day, value: 1, to: d)!
+            }
+        }
+        var out: [(Date, Int)] = []
+        var day = calendar.startOfDay(for: first.start)
+        let end = calendar.startOfDay(for: last.end)
+        var carry = first.placeID
+        while day <= end {
+            if let p = lastPlaceOfDay[day] { carry = p }
+            out.append((day, carry))
+            day = calendar.date(byAdding: .day, value: 1, to: day)!
+        }
+        return out
+    }
+
+    func homes(visits: [Visit], places: [Place]) -> [String: Int] {
+        let days = dayTimeline(visits.filter { !$0.needsReview })
+        guard !days.isEmpty else { return [:] }
+        let overall = Dictionary(grouping: days, by: \.placeID).max { $0.value.count < $1.value.count }!.key
+        var result: [String: Int] = [:]
+        for (month, ds) in Dictionary(grouping: days, by: { monthKey($0.day) }) {
+            let counts = Dictionary(grouping: ds, by: \.placeID).mapValues(\.count)
+            let best = counts.max { $0.value < $1.value }!
+            // A month mostly away (long trip) keeps the overall home unless it's >2/3 of the month.
+            result[month] = Double(best.value) / Double(ds.count) > 0.66 || best.key == overall ? best.key : overall
+        }
+        // Smooth: a single odd month between two equal months is a long trip, not a move.
+        let keys = result.keys.sorted()
+        if keys.count >= 3 {
+            for i in 1..<(keys.count - 1) where result[keys[i - 1]] == result[keys[i + 1]] && result[keys[i]] != result[keys[i - 1]] {
+                result[keys[i]] = result[keys[i - 1]]
+            }
+        }
+        return result
+    }
+
+    // MARK: Legs
+
+    func buildLegs(visits: [Visit], places: [Place], transit: [PhotoPoint]) -> [Leg] {
+        var legs: [Leg] = []
+        for (a, b) in zip(visits, visits.dropFirst()) where a.placeID != b.placeID {
+            let dist = a.center.distanceKm(to: b.center)
+            guard dist >= config.minLegKm else { continue }
+            let between = transit.filter { $0.date >= a.end && $0.date <= b.start }
+            let (mode, confidence, evidence) = inferTransport(from: a, to: b, distanceKm: dist, transit: between)
+            legs.append(Leg(id: legs.count, fromVisitID: a.id, toVisitID: b.id,
+                            from: a.center, to: b.center, departure: a.end, arrival: b.start,
+                            distanceKm: dist, transport: mode, confidence: confidence, evidence: evidence))
+        }
+        return legs
+    }
+
+    func inferTransport(from a: Visit, to b: Visit, distanceKm dist: Double, transit: [PhotoPoint]) -> (Transport, Double, [String]) {
+        var flight = 0.0, drive = 0.0, train = 0.0
+        var evidence: [String] = []
+
+        let inAir = transit.filter(isInAir)
+        if !inAir.isEmpty {
+            flight += 3
+            evidence.append("\(inAir.count) photo(s) taken in the air")
+        }
+        let trainish = transit.filter { $0.speed.map(config.trainSpeedRangeMps.contains) ?? false && !isInAir($0) }
+        if trainish.count >= 2 { train += 3; evidence.append("photos at train speeds") }
+        let roadish = transit.filter { $0.speed.map(config.driveSpeedRangeMps.contains) ?? false }
+        if !roadish.isEmpty { drive += Double(min(roadish.count, 3)) * 0.7; evidence.append("photos at road speeds") }
+
+        if let airports {
+            if let ap = airports.airport(near: a.center, radiusKm: config.airportRadiusKm + 1) {
+                flight += 1; evidence.append("departed near \(ap.code)")
+            }
+            if let ap = airports.airport(near: b.center, radiusKm: config.airportRadiusKm + 1) {
+                flight += 1; evidence.append("arrived near \(ap.code)")
+            }
+        }
+
+        let hours = max(b.start.timeIntervalSince(a.end) / 3600, 0.25)
+        let implied = dist / hours
+        if implied > config.flightImpliedSpeedKmh {
+            flight += 2; evidence.append(String(format: "%.0f km in %.1f h", dist, hours))
+        }
+        if dist >= config.alwaysFlightKm { flight += 2; evidence.append(String(format: "%.0f km apart", dist)) }
+        else if dist <= config.alwaysDriveKm { drive += 1.5 }
+        else { drive += 0.5; flight += 0.5 }
+
+        let scores: [(Transport, Double)] = [(.flight, flight), (.drive, drive), (.train, train)]
+        let best = scores.max { $0.1 < $1.1 }!
+        let total = scores.reduce(0) { $0 + $1.1 }
+        return (best.0, total > 0 ? best.1 / total : 0.5, evidence)
+    }
+
+    // MARK: Trips
+
+    func buildTrips(visits: [Visit], legs: [Leg], places: [Place], homeByMonth: [String: Int]) -> [Trip] {
+        func isAway(_ v: Visit) -> Bool {
+            guard let home = homeByMonth[monthKey(v.start)] else { return false }
+            if v.placeID == home { return false }
+            return places[v.placeID].center.distanceKm(to: places[home].center) > config.awayFromHomeKm
+        }
+        var trips: [Trip] = []
+        var run: [Visit] = []
+        func close() {
+            guard !run.isEmpty else { return }
+            let ids = Set(run.map(\.id))
+            // Include the legs out of and back home.
+            let tripLegs = legs.filter { ids.contains($0.toVisitID) || ids.contains($0.fromVisitID) }
+            let start = tripLegs.first?.departure ?? run.first!.start
+            let end = tripLegs.last?.arrival ?? run.last!.end
+            // Days actually evidenced by photos away from home.
+            let days = (calendar.dateComponents([.day], from: calendar.startOfDay(for: run.first!.start),
+                                                to: calendar.startOfDay(for: run.last!.end)).day ?? 0) + 1
+            trips.append(Trip(id: trips.count, start: start, end: end, visitIDs: run.map(\.id),
+                              legIDs: tripLegs.map(\.id), daysAway: days))
+            run = []
+        }
+        for v in visits {
+            if isAway(v) { run.append(v) } else { close() }
+        }
+        close()
+        return trips
+    }
+
+    // MARK: Stats
+
+    func summarize(visits: [Visit], places: [Place], legs: [Leg], trips: [Trip], homeByMonth: [String: Int]) -> YearStats {
+        let flights = legs.filter { $0.transport == .flight }
+        let usedPlaces = Set(visits.map(\.placeID))
+        return YearStats(
+            countries: Set(usedPlaces.compactMap { places[$0].name?.countryCode }),
+            placesVisited: usedPlaces.count,
+            trips: trips.count,
+            flights: flights.count,
+            kmFlown: flights.reduce(0) { $0 + $1.distanceKm },
+            kmDriven: legs.filter { $0.transport == .drive }.reduce(0) { $0 + $1.distanceKm },
+            kmByTrain: legs.filter { $0.transport == .train }.reduce(0) { $0 + $1.distanceKm },
+            longestFlightKm: flights.map(\.distanceKm).max() ?? 0,
+            daysAway: trips.reduce(0) { $0 + $1.daysAway }
+        )
+    }
+}
+
+extension TravelTimeline {
+    /// Fill place names (from a geocoder or bundled boundaries) and recompute country stats.
+    public mutating func applyNames(_ names: [Int: PlaceName]) {
+        for (id, name) in names where id < places.count { places[id].name = name }
+        let used = Set(visits.map(\.placeID))
+        stats.countries = Set(used.compactMap { places[$0].name?.countryCode })
+    }
+
+    /// The label a video should show for a place: state/region for domestic stops in big
+    /// countries (like "Texas"), city otherwise, falling back to country.
+    public func label(for placeID: Int, homeCountryCode: String?) -> String {
+        guard let name = places[placeID].name else { return "Unknown" }
+        let big: Set<String> = ["US", "CA", "AU", "BR", "RU", "CN", "IN", "MX", "AR"]
+        if let cc = name.countryCode, cc == homeCountryCode, big.contains(cc), let r = name.region {
+            // Another city in your own state/province: "Texas -> Texas" says nothing, use the city.
+            let homeName = homePlaceID.flatMap { places[$0].name }
+            if let home = homePlaceID, placeID != home, homeName?.region == r, let city = name.city { return city }
+            return r
+        }
+        return name.city ?? name.region ?? name.country ?? "Unknown"
+    }
+
+    /// The place that was home for the most months.
+    public var homePlaceID: Int? {
+        let counts = Dictionary(grouping: homeByMonth.values, by: { $0 }).mapValues(\.count)
+        return counts.max(by: { $0.value < $1.value })?.key
+    }
+
+    public var homeCountryCode: String? {
+        homePlaceID.flatMap { places[$0].name?.countryCode }
+    }
+}

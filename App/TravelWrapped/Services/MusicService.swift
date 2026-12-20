@@ -1,5 +1,6 @@
 import Foundation
 import AVFoundation
+import TripCore
 
 /// A song from Apple's music catalogue (iTunes Search API). Only its 30-second preview is
 /// used. Previews are provided courtesy of iTunes.
@@ -182,7 +183,7 @@ enum MusicService {
     /// (crossfaded) for as long as the video runs, fading in at the start and out at the end.
     /// Cached, so the player and the export share one file.
     static func soundtrack(_ choice: MusicChoice, length: Double) async throws -> URL {
-        let key = "\(choice.song.id)-\(Int(choice.start * 10))-\(Int(length * 10))"
+        let key = "v2-\(choice.song.id)-\(Int(choice.start * 10))-\(Int(length * 10))"
         let out = folder.appendingPathComponent("mix-\(key).m4a")
         if FileManager.default.fileExists(atPath: out.path) { return out }
         let source = try await file(for: choice.song)
@@ -191,36 +192,31 @@ enum MusicService {
         let songLength = try await asset.load(.duration)
         let total = CMTime(seconds: length, preferredTimescale: 600)
 
+        // Where each loop of the song goes and how loud each track is when: worked out in
+        // TripCore (and tested there against AVFoundation), because overlapping volume ramps
+        // throw an Objective-C exception that kills the app.
+        let plan = SoundtrackPlan(songLength: songLength.seconds, start: choice.start, length: length)
+        guard !plan.pieces.isEmpty, plan.isValid else { throw Failure.noPreview }
+        func tick(_ s: Double) -> CMTime { CMTime(value: CMTimeValue((s * SoundtrackPlan.timescale).rounded()), timescale: CMTimeScale(SoundtrackPlan.timescale)) }
+
         let comp = AVMutableComposition()
         let tracks = [comp.addMutableTrack(withMediaType: .audio, preferredTrackID: kCMPersistentTrackID_Invalid)!,
                       comp.addMutableTrack(withMediaType: .audio, preferredTrackID: kCMPersistentTrackID_Invalid)!]
-        let params = tracks.map { AVMutableAudioMixInputParameters(track: $0) }
-        let overlap = CMTime(seconds: 0.6, preferredTimescale: 600)
-        let fadeIn = CMTime(seconds: 0.6, preferredTimescale: 600)
-        let fadeOut = CMTime(seconds: min(2, length / 4), preferredTimescale: 600)
-        var cursor = CMTime.zero
-        var from = CMTime(seconds: min(choice.start, max(songLength.seconds - 1, 0)), preferredTimescale: 600)
-        var i = 0
-        while cursor < total {
-            let available = songLength - from
-            let len = CMTimeMinimum(available, total - cursor)
-            guard len.seconds > 0.05 else { break }
-            let t = i % 2
-            try tracks[t].insertTimeRange(CMTimeRange(start: from, duration: len), of: track, at: cursor)
-            let p = params[t]
-            p.setVolume(1, at: cursor)
-            p.setVolumeRamp(fromStartVolume: 0, toEndVolume: 1, timeRange: CMTimeRange(start: cursor, duration: i == 0 ? fadeIn : overlap))
-            let end = cursor + len
-            if end < total {
-                p.setVolumeRamp(fromStartVolume: 1, toEndVolume: 0, timeRange: CMTimeRange(start: end - overlap, duration: overlap))
-            }
-            // The next pass starts a little before this one ends, for the crossfade.
-            cursor = end < total ? end - overlap : end
-            from = .zero
-            i += 1
+        for piece in plan.pieces {
+            let range = CMTimeRange(start: tick(piece.from), duration: CMTimeMinimum(tick(piece.length), songLength - tick(piece.from)))
+            guard range.duration > .zero else { continue }
+            try tracks[piece.track].insertTimeRange(range, of: track, at: tick(piece.at))
         }
-        for p in params {
-            p.setVolumeRamp(fromStartVolume: 1, toEndVolume: 0, timeRange: CMTimeRange(start: total - fadeOut, duration: fadeOut))
+        let params = tracks.map { AVMutableAudioMixInputParameters(track: $0) }
+        for (t, ramps) in plan.ramps.enumerated() {
+            var last = CMTime.zero
+            for r in ramps {
+                // Whole ticks, each ramp starting where the last one ended or later: no overlap.
+                let a = CMTimeMaximum(tick(r.start), last), b = tick(r.end)
+                guard b > a else { continue }
+                params[t].setVolumeRamp(fromStartVolume: r.from, toEndVolume: r.to, timeRange: CMTimeRange(start: a, end: b))
+                last = b
+            }
         }
         let mix = AVMutableAudioMix()
         mix.inputParameters = params
@@ -229,8 +225,11 @@ enum MusicService {
         session.timeRange = CMTimeRange(start: .zero, duration: total)
         let tmp = folder.appendingPathComponent("tmp-\(UUID().uuidString).m4a")
         try await export(session, to: tmp, type: .m4a)
-        try? FileManager.default.removeItem(at: out)
-        try FileManager.default.moveItem(at: tmp, to: out)
+        // The player and an export can make the same mix at once: the first one in wins.
+        do { try FileManager.default.moveItem(at: tmp, to: out) } catch {
+            try? FileManager.default.removeItem(at: tmp)
+            guard FileManager.default.fileExists(atPath: out.path) else { throw error }
+        }
         return out
     }
 

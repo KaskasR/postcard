@@ -28,10 +28,10 @@ struct ExploreView: View {
             Color.black.ignoresSafeArea()
             if !groupsKey.isEmpty {
                 PhotoMapView(groups: groups, groupsKey: groupsKey, lines: showLines ? lines : [],
-                             linesKey: linesKey + (showLines ? "" : "-off"), look: look, start: homeCoordinate,
-                             controller: controller) { ids, c in
-                    picked = PickedPhotos(ids: ids, coordinate: c)
-                }
+                             linesKey: linesKey + (showLines ? "" : "-off"), places: placePins, placesKey: groupsKey,
+                             look: look, start: homeCoordinate, controller: controller,
+                             onSelect: { ids, c in picked = PickedPhotos(ids: ids, coordinate: c) },
+                             onPlace: { id in selection = PlaceSelection(id: id) })
                 .ignoresSafeArea()
             }
             header
@@ -74,6 +74,17 @@ struct ExploreView: View {
         }
         .sensoryFeedback(.selection, trigger: lookRaw)
         .sensoryFeedback(.selection, trigger: showLines)
+    }
+
+    /// A tag for every place a trip took you (not home): tap it for all its photos.
+    private var placePins: [PlacePin] {
+        guard let tl = model.timeline else { return [] }
+        let away = Set(tl.trips.flatMap { tl.visits(in: $0) }.map(\.placeID)).subtracting([tl.homePlaceID].compactMap { $0 })
+        return tl.usedPlaceIDs.filter(away.contains).compactMap { id in
+            guard let place = model.place(id) else { return nil }
+            let photos = tl.stays(at: id).reduce(0) { $0 + $1.photoIDs.count }
+            return PlacePin(id: id, coordinate: place.center, title: model.label(id), flag: place.name?.flag ?? "📍", photos: photos)
+        }
     }
 
     private var homeCoordinate: Coordinate? {

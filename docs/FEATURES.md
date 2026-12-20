@@ -20,6 +20,14 @@ Everything below was built and tested: frame-by-frame renders of the video on th
 | Place pins on the map | "🇬🇧 London" pills pinned to the place (2D overlay, so they stay sharp at any zoom). The new place pops in, the previous one steps back, the one before fades out, so at most two are clear at once. Pins keep clear of the km counter and flip below their dot when they'd collide | `ReelDirector.overlay`, `ReelHUD` |
 | Microinteractions | Sliding tab-bar highlight with a symbol bounce and haptic, press-down on cards and buttons, count-up numbers, carousel cards that ease at the edges, a gently breathing Play button, passport stamps that "thunk" in, success haptics on export and save, staggered list entry. All respect Reduce Motion | `Theme/Components.swift` (`Motion`, `PressScaleStyle`) |
 
+## Round 4.1 (after your phone test: crashes and the map)
+
+- **Reel music crash fixed.** Two of the soundtrack's volume fades could overlap, and Apple's audio code kills the app when that happens. It hit about 9% of song, start and length combinations, including whenever the song looped and its last piece was under ~2.6 s. Fades are now planned so they can't overlap (`SoundtrackPlan`), and tested against Apple's audio code for every combination.
+- **A smooth map.** Profiling showed two thirds of the main thread going to Apple Maps' built-in photo grouping, which rebuilt the photo stacks on every frame of a pan or pinch. The app now groups photos itself (`PhotoClusters`), once per zoom step. In the same gestures the main thread does ~18× less work, and the ~0.3 s freezes are gone. Pins use the thumbnail already on the phone (no iCloud wait), and their shadows are no longer recalculated every frame.
+- **Lines thin out as you zoom in.** Full width at continent scale, down to a faint hairline inside a city.
+- **Trip tags.** Every place a trip took you has a tag (flag and name) under its photos. Tap it for all that place's photos. Tags that would overlap merge ("Honolulu +1"), and tapping a merged tag zooms in until they split.
+- **3D flight arcs.** Flights rise off the globe again, like in the videos, with a faint shadow on the ground. MapKit can't draw in the air, so a layer over the map redraws the arcs every frame from a model of the map's 3D camera (`GlobeCamera`). That model matches where Apple's map puts each flight's ends to within 0.01 pt. On the flat map, the arcs lift up the screen.
+
 ## Round 4 (Globetrotter-style map, All years, Wrapped, music, cover)
 
 - **Globe tab is now a photo map** (Apple Maps), like Globetrotter's:

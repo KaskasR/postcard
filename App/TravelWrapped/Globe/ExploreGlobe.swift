@@ -49,7 +49,7 @@ final class ExploreGlobe: NSObject, SCNSceneRendererDelegate {
         for leg in timeline.legs {
             let path = leg.transport == .flight
                 ? GlobePath.flight(from: leg.from, to: leg.to, km: leg.distanceKm)
-                : GlobePath.ground(from: leg.from, to: leg.to, route: routes[leg.id])
+                : GlobePath.ground(from: leg.from, to: leg.to, route: routes[leg.id], hop: leg.transport == .boat)
             let (c0, c1) = GlobeAnimator.colors(for: leg.transport)
             let core = SCNNode(geometry: Tube.geometry(path.points, radius: 0, sides: 6, startColor: c0, endColor: c1))
             core.geometry?.firstMaterial = coreMaterial
@@ -236,7 +236,7 @@ final class ExploreGlobe: NSObject, SCNSceneRendererDelegate {
         let n = GlobeKit.vector(c)
         cameraNode.simdPosition = n * Float(distance)
         cameraNode.simdLook(at: .zero, up: simd_float3(0, 1, 0), localFront: simd_float3(0, 0, -1))
-        let w = GlobeAnimator.lineWidth(altitude: Float(distance - 1)) * 0.8
+        let w = GlobeAnimator.lineWidth(altitude: Float(distance - 1)) * 1.3
         coreMaterial.setValue(NSNumber(value: w), forKey: "lineWidth")
         glowMaterial.setValue(NSNumber(value: w * 2.6), forKey: "lineWidth")
         // Pins and labels keep a constant on-screen size; labels show when zoomed in enough.

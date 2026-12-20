@@ -33,7 +33,8 @@ final class VideoExporter: @unchecked Sendable {
         return out
     }
 
-    func export(story: Story, style: GlobeStyle, progress: @escaping @Sendable (Double) -> Void) async throws -> URL {
+    func export(story: Story, style: GlobeStyle, patches: [MapPatches.Image] = [],
+                progress: @escaping @Sendable (Double) -> Void) async throws -> URL {
         guard let device = MTLCreateSystemDefaultDevice() else { throw ExportError.noMetal }
         let slug = story.title.lowercased().replacingOccurrences(of: " ", with: "-")
         let url = FileManager.default.temporaryDirectory.appendingPathComponent("postcard-\(slug)-\(UUID().uuidString.prefix(4)).mp4")
@@ -58,7 +59,10 @@ final class VideoExporter: @unchecked Sendable {
 
         let photos = Self.loadPhotos(for: story)
         // A separate scene from the on-screen preview, so the two never fight over nodes.
-        let animator = GlobeAnimator(story: story, style: style)
+        let director = ReelDirector(story: story)
+        let animator = GlobeAnimator(director: director, style: style)
+        animator.addPatches(patches.map { MapPatch($0, emissive: style.isEmissive) })
+        let credit = patches.isEmpty ? nil : Self.mapsCredit
         let renderer = SCNRenderer(device: device, options: nil)
         renderer.scene = animator.scene
         renderer.pointOfView = animator.cameraNode
@@ -69,7 +73,7 @@ final class VideoExporter: @unchecked Sendable {
             let t = Double(i) / Double(fps)
             animator.apply(t: t)
             let globe = renderer.snapshot(atTime: t, with: size, antialiasingMode: .multisampling4X)
-            let hud = await Self.renderHUD(frame: story.frame(at: t), story: story, photos: photos, size: size)
+            let hud = await Self.renderHUD(t: t, director: director, photos: photos, size: size, credit: credit)
             let frame = Self.composite(globe: globe, hud: hud, size: size)
 
             while !input.isReadyForMoreMediaData { try await Task.sleep(for: .milliseconds(5)) }
@@ -84,11 +88,13 @@ final class VideoExporter: @unchecked Sendable {
         return url
     }
 
+    static let mapsCredit = "Close-up maps © Apple"
+
     @MainActor
-    static func renderHUD(frame: Story.Frame, story: Story, photos: [String: UIImage], size: CGSize) -> UIImage? {
+    static func renderHUD(t: Double, director: ReelDirector, photos: [String: UIImage], size: CGSize, credit: String? = nil) -> UIImage? {
         // Lay out on a 360-wide canvas and scale up, so text sizes match the preview.
         let canvas = CGSize(width: 360, height: 360 * size.height / size.width)
-        let renderer = ImageRenderer(content: ReelHUD(frame: frame, story: story, photos: photos)
+        let renderer = ImageRenderer(content: ReelHUD(t: t, director: director, photos: photos, credit: credit)
             .frame(width: canvas.width, height: canvas.height)
             .environment(\.colorScheme, .dark))
         renderer.scale = size.width / canvas.width
@@ -133,29 +139,49 @@ enum FrameDump {
         if let i = args.firstIndex(of: "-style"), i + 1 < args.count, let s = GlobeStyle(rawValue: args[i + 1]) { style = s }
         let timeline = DemoData.timeline(year: 2026)
         let routes = await AppModel.loadRoutes(for: timeline)
-        let story = Story(timeline: timeline, title: "2026 in travel", routes: routes)
+        var options = ReelOptions()
+        if let i = args.firstIndex(of: "-pace"), i + 1 < args.count, let p = ReelOptions.Pace(rawValue: args[i + 1]) { options.pace = p }
+        if let i = args.firstIndex(of: "-vehicleSet"), i + 1 < args.count, let v = VehicleSet(rawValue: args[i + 1]) { options.vehicles = v }
+        if let i = args.firstIndex(of: "-palette"), i + 1 < args.count, let v = RoutePalette(rawValue: args[i + 1]) { options.palette = v }
+        if args.contains("-noTrails") { options.separateTrails = false }
+        var story = Story(timeline: timeline, title: "2026 in travel", routes: routes, options: options)
+        if let i = args.firstIndex(of: "-legs"), i + 1 < args.count {
+            // e.g. -legs 4-7: only those legs (to look at one trip closely)
+            let parts = args[i + 1].split(separator: "-").compactMap { Int($0) }
+            if parts.count == 2 {
+                let ids = Set(story.legs[parts[0]...min(parts[1], story.legs.count - 1)].map(\.id))
+                story = Story(timeline: timeline, title: "Trip", legIDs: ids, routes: routes, options: options)
+            }
+        }
         let size = CGSize(width: 540, height: 960)
-        let animator = GlobeAnimator(story: story, style: style)
+        let director = ReelDirector(story: story)
+        let animator = GlobeAnimator(director: director, style: style)
+        let patches = args.contains("-noPatches") ? [] : await MapPatches.fetch(for: story, style: style)
+        animator.addPatches(patches.map { MapPatch($0, emissive: style.isEmissive) })
         let renderer = SCNRenderer(device: MTLCreateSystemDefaultDevice(), options: nil)
         renderer.scene = animator.scene
         renderer.pointOfView = animator.cameraNode
         let photos = VideoExporter.loadPhotos(for: story)
-        var log = "duration \(story.duration)s, style \(style.rawValue), routes \(routes.count), legs:\n"
+        var log = "duration \(story.duration)s, style \(style.rawValue), routes \(routes.count), patches \(patches.count), legs:\n"
         for leg in story.legs {
             log += "  \(leg.fromLabel) -> \(leg.toLabel) \(leg.transport.rawValue) \(Int(leg.distanceKm)) km @\(String(format: "%.1f", leg.start))s route=\(leg.route?.count ?? 0)\n"
         }
         var times: [Double] = [0.9] + story.legs.flatMap { [$0.start + $0.duration * 0.5, $0.start + $0.duration + 0.3] } + [story.duration - 1]
+        if let i = args.firstIndex(of: "-times"), i + 1 < args.count {
+            times = args[i + 1].split(separator: ",").compactMap { Double($0) }
+        }
         if args.contains("-dense") { times = stride(from: 0.0, to: story.duration, by: 0.1).map { $0 } }
         for (n, t) in times.enumerated() {
             animator.apply(t: t)
             let globe = renderer.snapshot(atTime: t, with: size, antialiasingMode: .multisampling4X)
-            let hud = VideoExporter.renderHUD(frame: story.frame(at: t), story: story, photos: photos, size: size)
+            let hud = VideoExporter.renderHUD(t: t, director: director, photos: photos, size: size,
+                                              credit: patches.isEmpty ? nil : VideoExporter.mapsCredit)
             let img = VideoExporter.composite(globe: globe, hud: hud, size: size)
             try? img.jpegData(compressionQuality: 0.85)?.write(to: dir.appendingPathComponent(String(format: "frame-%03d-t%05.1f.jpg", n, t)))
         }
         if args.contains("-video") {
             do {
-                let url = try await VideoExporter().export(story: story, style: style) { _ in }
+                let url = try await VideoExporter().export(story: story, style: style, patches: patches) { _ in }
                 let dest = dir.appendingPathComponent("demo.mp4")
                 try? FileManager.default.removeItem(at: dest)
                 try FileManager.default.moveItem(at: url, to: dest)

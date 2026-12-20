@@ -244,3 +244,76 @@ struct FlagRow: View {
         }
     }
 }
+
+// MARK: - Motion
+
+/// Shared motion tokens, so every screen moves the same way.
+enum Motion {
+    static let press = Animation.snappy(duration: 0.2)
+    static let select = Animation.snappy(duration: 0.28)
+    static let appear = Animation.smooth(duration: 0.45)
+    static let pop = Animation.spring(response: 0.35, dampingFraction: 0.72)
+}
+
+/// Gentle press-down for tappable cards and chips.
+struct PressScaleStyle: ButtonStyle {
+    var scale: CGFloat = 0.97
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .scaleEffect(configuration.isPressed ? scale : 1)
+            .opacity(configuration.isPressed ? 0.92 : 1)
+            .animation(Motion.press, value: configuration.isPressed)
+    }
+}
+
+extension View {
+    /// Fades and lifts content in, staggered by `index`. Skipped with Reduce Motion.
+    func staggeredAppear(_ index: Int, shown: Bool) -> some View {
+        modifier(StaggeredAppear(index: index, shown: shown))
+    }
+}
+
+private struct StaggeredAppear: ViewModifier {
+    let index: Int
+    let shown: Bool
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    func body(content: Content) -> some View {
+        content
+            .opacity(shown ? 1 : 0)
+            .offset(y: shown || reduceMotion ? 0 : 14)
+            .animation(reduceMotion ? .easeOut(duration: 0.2) : Motion.appear.delay(min(Double(index), 8) * 0.045), value: shown)
+    }
+}
+
+// MARK: - Undo toast
+
+/// "Trip removed · Undo" pill at the bottom of the screen after something goes to the bin.
+struct UndoToast: View {
+    @Environment(AppModel.self) private var model
+    var body: some View {
+        if let item = model.lastRemoved {
+            HStack(spacing: 12) {
+                Image(systemName: "trash.fill").font(.system(size: 13, weight: .bold)).foregroundStyle(Color.pcPink)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(item.kind == .trip ? "Trip removed" : "Stop removed").font(.system(.subheadline, design: .rounded, weight: .bold))
+                    Text("\(item.flag ?? "") \(item.title)").font(.caption).foregroundStyle(Color.pcSecondary).lineLimit(1)
+                }
+                Spacer(minLength: 8)
+                Button("Undo") { withAnimation(Motion.pop) { model.restore(item) } }
+                    .font(.system(.subheadline, design: .rounded, weight: .heavy))
+                    .foregroundStyle(Color.pcLime)
+                    .accessibilityHint("Brings the \(item.kind == .trip ? "trip" : "stop") back")
+            }
+            .padding(.horizontal, 16).padding(.vertical, 12)
+            .pcGlass(radius: 22)
+            .shadow(color: .black.opacity(0.4), radius: 16, y: 6)
+            .padding(.horizontal, 20)
+            .transition(.move(edge: .bottom).combined(with: .opacity))
+            .id(item.id)
+            .task(id: item.id) {
+                try? await Task.sleep(for: .seconds(5))
+                if model.lastRemoved?.id == item.id { withAnimation(Motion.appear) { model.lastRemoved = nil } }
+            }
+        }
+    }
+}

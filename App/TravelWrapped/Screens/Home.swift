@@ -16,7 +16,7 @@ struct HomeView: View {
                 }
             }
             .toolbar(.hidden, for: .navigationBar)
-            .navigationDestination(for: TripRoute.self) { TripDetailView(tripID: $0.id) }
+            .navigationDestination(for: TripRoute.self) { TripDetailView(route: $0) }
         }
     }
 
@@ -45,7 +45,7 @@ struct HomeView: View {
                     ScrollView(.horizontal, showsIndicators: false) {
                         HStack(spacing: 12) {
                             ForEach(trips) { t in
-                                NavigationLink(value: TripRoute(id: t.id)) { TripCard(summary: t) }.buttonStyle(.plain)
+                                NavigationLink(value: TripRoute(t)) { TripCard(summary: t) }.buttonStyle(.plain)
                             }
                         }
                         .padding(.horizontal, 20)
@@ -190,7 +190,6 @@ struct HomeView: View {
     }
 }
 
-struct TripRoute: Hashable { let id: Int }
 
 struct InsightCard: View {
     let insight: Insight

@@ -10,38 +10,56 @@ struct Story {
         let to: Coordinate
         let fromLabel: String
         let toLabel: String
+        let fromFlag: String
         let toCountry: String
+        let toCountryCode: String?
         let toFlag: String
         let transport: Transport
         let distanceKm: Double
         /// Road polyline for drives/trains (nil = straight line).
         let route: [Coordinate]?
+        let fromPlaceID: Int
         let toPlaceID: Int
         let toIsHome: Bool
         /// A photo from the destination stay, shown as a polaroid when we arrive.
         let heroPhotoID: String?
+        let departure: Date
         let arrival: Date
+        /// How many earlier legs ran between the same two places (either way): 0 for the first.
+        let trailIndex: Int
+        /// First time the video enters this (foreign) country: its border lights up.
+        let entersNewCountry: Bool
         let start: Double      // seconds into the video
         let duration: Double
         let hold: Double       // pause at the destination after arriving
+        var end: Double { start + duration + hold }
+        var arrivalTime: Double { start + duration }
     }
 
     let title: String
     let legs: [StoryLeg]
     let stats: YearStats
+    let options: ReelOptions
+    let homeCountryCode: String?
     /// Set for a single trip's reel: the finale shows this trip's numbers, not the year's.
     let trip: (stops: Int, days: Int, countries: Int, photos: Int)?
-    let intro = 1.8
-    let outro = 4.5
+    let intro: Double
+    let outro: Double
 
-    var duration: Double { (legs.last.map { $0.start + $0.duration + $0.hold } ?? intro) + outro }
+    var duration: Double { (legs.last?.end ?? intro) + outro }
 
     /// - Parameters:
     ///   - legIDs: only these legs (a single trip's reel); nil = the whole year.
     ///   - routes: road polylines by leg id.
-    init(timeline: TravelTimeline, title: String, legIDs: Set<Int>? = nil, routes: [Int: [Coordinate]] = [:]) {
+    ///   - picks: photos the user chose to show at stops.
+    init(timeline: TravelTimeline, title: String, legIDs: Set<Int>? = nil, routes: [Int: [Coordinate]] = [:],
+         options: ReelOptions = ReelOptions(), picks: Set<String> = []) {
         self.title = title
         self.stats = timeline.stats
+        self.options = options
+        let speed = options.pace.speed
+        intro = max(1.8 / speed, 1.1)
+        outro = 4.5
         if let legIDs, let trip = timeline.trips.first(where: { !legIDs.isDisjoint(with: $0.legIDs) }) {
             let away = timeline.visits(in: trip).filter { $0.placeID != timeline.homePlaceID }
             let places = Set(away.map(\.placeID))
@@ -51,30 +69,52 @@ struct Story {
             self.trip = nil
         }
         let home = timeline.homeCountryCode
+        homeCountryCode = home
         let homePlace = timeline.homePlaceID
         var t = intro
         var out: [StoryLeg] = []
+        var pairCounts: [String: Int] = [:]
+        var seenCountries: Set<String> = home.map { [$0] } ?? []
+        func name(_ id: Int) -> PlaceName? { timeline.places.indices.contains(id) ? timeline.places[id].name : nil }
         for leg in timeline.legs where legIDs?.contains(leg.id) ?? true {
             guard let a = timeline.visit(leg.fromVisitID), let b = timeline.visit(leg.toVisitID) else { continue }
             let toHome = b.placeID == homePlace
-            // Going home is the least interesting part: quicker, shorter pause.
+            // Base (relaxed) timing; the pace divides it. Going home is quicker.
             var dur = min(max(1.6 + leg.distanceKm / 5_000, 1.6), 3.0)
             if toHome { dur *= 0.75 }
-            let hold = toHome ? 0.35 : 0.9
-            let toName = timeline.places[b.placeID].name
-            let hero = b.photoIDs.isEmpty ? nil : b.photoIDs[b.photoIDs.count / 2]
+            dur = max(dur / speed, 0.85)
+            let hero = toHome ? nil : Self.heroPhoto(for: b, picks: picks)
+            let photoHold = options.showPhotos && hero != nil
+            let hold = toHome ? max(0.35 / speed, 0.25) : max((photoHold ? 1.45 : 0.9) / speed, photoHold ? 0.75 : 0.4)
+            let toName = name(b.placeID)
+            let pair = [a.placeID, b.placeID].sorted().map(String.init).joined(separator: "-")
+            let trailIndex = pairCounts[pair, default: 0]
+            pairCounts[pair] = trailIndex + 1
+            var entersNew = false
+            if let cc = toName?.countryCode, !seenCountries.contains(cc) {
+                seenCountries.insert(cc); entersNew = true
+            }
             out.append(StoryLeg(
                 id: leg.id, from: leg.from, to: leg.to,
                 fromLabel: timeline.label(for: a.placeID, homeCountryCode: home),
                 toLabel: timeline.label(for: b.placeID, homeCountryCode: home),
-                toCountry: toName?.country ?? "", toFlag: toName?.flag ?? "",
+                fromFlag: name(a.placeID)?.flag ?? "",
+                toCountry: toName?.country ?? "", toCountryCode: toName?.countryCode, toFlag: toName?.flag ?? "",
                 transport: leg.transport, distanceKm: leg.distanceKm,
-                route: leg.transport == .flight ? nil : routes[leg.id],
-                toPlaceID: b.placeID, toIsHome: toHome, heroPhotoID: hero, arrival: leg.arrival,
+                route: (leg.transport == .drive || leg.transport == .train) ? routes[leg.id] : nil,
+                fromPlaceID: a.placeID, toPlaceID: b.placeID, toIsHome: toHome, heroPhotoID: hero,
+                departure: leg.departure, arrival: leg.arrival,
+                trailIndex: trailIndex, entersNewCountry: entersNew,
                 start: t, duration: dur, hold: hold))
             t += dur + hold
         }
         legs = out
+    }
+
+    /// The user's pick for a stop, else a photo from the middle of the stay.
+    static func heroPhoto(for visit: Visit, picks: Set<String>) -> String? {
+        if let picked = visit.photoIDs.first(where: picks.contains) { return picked }
+        return visit.photoIDs.isEmpty ? nil : visit.photoIDs[visit.photoIDs.count / 2]
     }
 
     struct Frame {
@@ -82,19 +122,20 @@ struct Story {
         var legIndex: Int?
         /// 0...1 progress along the active leg (eased).
         var progress: Double
+        /// 0...1 progress along the active leg by time (not eased).
+        var rawProgress: Double
         var isOutro: Bool
         var km: Int
-        var title: String
-        var subtitle: String
-        /// 0...1 fade for the place label.
-        var titleAlpha: Double
         /// Destination photo polaroid (during the pause after arriving).
         var photoID: String?
         var photoAlpha: Double
         /// 0...1 fade for the outro card.
         var outroAlpha: Double
         var transport: Transport?
+        /// The date the video is "at": runs from departure to arrival, then on through the stay.
         var date: Date?
+        /// Arrival date of the current stop, for the polaroid caption.
+        var arrival: Date?
     }
 
     /// Smooth start and stop (quintic smootherstep: zero velocity and acceleration at ends).
@@ -108,34 +149,45 @@ struct Story {
     }
 
     func frame(at t: Double) -> Frame {
-        let lastEnd = legs.last.map { $0.start + $0.duration + $0.hold } ?? intro
+        let lastEnd = legs.last?.end ?? intro
         if t >= lastEnd || legs.isEmpty {
-            return Frame(legIndex: legs.isEmpty ? nil : legs.count - 1, progress: 1, isOutro: true,
-                         km: Int(totalKm), title: title, subtitle: "", titleAlpha: 0, photoID: nil, photoAlpha: 0,
-                         outroAlpha: Self.ramp(t, lastEnd, lastEnd + 0.8), transport: nil, date: nil)
+            return Frame(legIndex: legs.isEmpty ? nil : legs.count - 1, progress: 1, rawProgress: 1, isOutro: true,
+                         km: Int(totalKm), photoID: nil, photoAlpha: 0,
+                         outroAlpha: Self.ramp(t, lastEnd, lastEnd + 0.8), transport: nil,
+                         date: legs.last?.arrival, arrival: nil)
         }
         if t < intro {
-            let first = legs[0]
-            return Frame(legIndex: nil, progress: 0, isOutro: false, km: 0,
-                         title: first.fromLabel, subtitle: "", titleAlpha: Self.ramp(t, 0.3, 0.9),
-                         photoID: nil, photoAlpha: 0, outroAlpha: 0, transport: nil, date: nil)
+            return Frame(legIndex: nil, progress: 0, rawProgress: 0, isOutro: false, km: 0,
+                         photoID: nil, photoAlpha: 0, outroAlpha: 0, transport: nil,
+                         date: legs.first?.departure, arrival: nil)
         }
         let i = legs.lastIndex { $0.start <= t } ?? 0
         let leg = legs[i]
-        let raw = (t - leg.start) / leg.duration
+        let raw = min(max((t - leg.start) / leg.duration, 0), 1)
         let p = Self.ease(raw)
         let before = legs[..<i].reduce(0) { $0 + $1.distanceKm }
-        let title = leg.toFlag.isEmpty ? leg.toLabel : "\(leg.toFlag) \(leg.toLabel)"
-        // Label fades in as we leave, and out just before the next leg starts.
-        let end = leg.start + leg.duration + leg.hold
-        let titleAlpha = min(Self.ramp(t, leg.start, leg.start + 0.35), 1 - Self.ramp(t, end - 0.2, end))
-        let since = t - (leg.start + leg.duration)
-        let photoAlpha = leg.toIsHome || leg.heroPhotoID == nil ? 0
-            : min(Self.ramp(since, -0.15, 0.2), 1 - Self.ramp(since, leg.hold - 0.25, leg.hold))
-        return Frame(legIndex: i, progress: p, isOutro: false, km: Int(before + leg.distanceKm * p),
-                     title: title, subtitle: leg.toCountry, titleAlpha: titleAlpha,
+        let since = t - leg.arrivalTime
+        let photoAlpha = (!options.showPhotos || leg.toIsHome || leg.heroPhotoID == nil) ? 0
+            : min(Self.ramp(since, -0.12, 0.18), 1 - Self.ramp(since, leg.hold - 0.22, leg.hold))
+        return Frame(legIndex: i, progress: p, rawProgress: raw, isOutro: false, km: Int(before + leg.distanceKm * p),
                      photoID: photoAlpha > 0 ? leg.heroPhotoID : nil, photoAlpha: photoAlpha,
-                     outroAlpha: 0, transport: leg.transport, date: leg.arrival)
+                     outroAlpha: 0, transport: leg.transport, date: date(at: t), arrival: leg.arrival)
+    }
+
+    /// Continuous "story date" for the date ticker: departure → arrival while moving, then
+    /// on through the stay until the next departure.
+    func date(at t: Double) -> Date? {
+        guard let first = legs.first else { return nil }
+        if t < intro { return first.departure }
+        let i = legs.lastIndex { $0.start <= t } ?? 0
+        let leg = legs[i]
+        if t < leg.arrivalTime {
+            let p = Self.ease((t - leg.start) / leg.duration)
+            return leg.departure.addingTimeInterval(leg.arrival.timeIntervalSince(leg.departure) * p)
+        }
+        let next = i + 1 < legs.count ? legs[i + 1].departure : leg.arrival
+        let p = Self.ease((t - leg.arrivalTime) / max(leg.hold, 0.01))
+        return leg.arrival.addingTimeInterval(max(next.timeIntervalSince(leg.arrival), 0) * p)
     }
 
     var totalKm: Double { legs.reduce(0) { $0 + $1.distanceKm } }

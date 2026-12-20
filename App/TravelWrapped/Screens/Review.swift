@@ -30,13 +30,13 @@ struct ReviewView: View {
                         VStack(alignment: .leading, spacing: 16) {
                             Text("A few stops look unusual: maybe photos someone sent you. Take a look and tell us if you were there.")
                                 .font(.system(.subheadline, design: .rounded)).foregroundStyle(Color.pcSecondary)
-                            ForEach(model.reviewQueue) { visit in
+                            ForEach(model.reviewQueue, id: \.reviewKey) { visit in
                                 ReviewCard(visit: visit)
                                     .transition(.asymmetric(insertion: .opacity, removal: .move(edge: .leading).combined(with: .opacity)))
                             }
                         }
                         .padding(18)
-                        .animation(.spring(response: 0.4, dampingFraction: 0.85), value: model.reviewQueue.map(\.id))
+                        .animation(.spring(response: 0.4, dampingFraction: 0.85), value: model.reviewQueue.map(\.reviewKey))
                     }
                 }
             }
@@ -120,4 +120,9 @@ struct ReviewCard: View {
         .pcCard()
         .fullScreenCover(item: $viewer) { PhotoViewer(item: $0) }
     }
+}
+
+extension Visit {
+    /// Stable across re-analysis (visit ids are renumbered; a stop's first photo isn't).
+    var reviewKey: String { photoIDs.first ?? "\(id)" }
 }

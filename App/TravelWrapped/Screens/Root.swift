@@ -59,7 +59,7 @@ struct RootView: View {
         .animation(.easeInOut(duration: 0.3), value: model.phase)
         .sheet(isPresented: $model.showReview) { ReviewView() }
         .fullScreenCover(isPresented: $model.showReel) {
-            if let story = model.story { ReelPlayerView(story: story) }
+            ReelPlayerView(source: .year)
         }
     }
 }

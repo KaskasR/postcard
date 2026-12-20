@@ -63,8 +63,9 @@ enum GlobeStyle: String, CaseIterable, Identifiable {
 
 enum GlobeKit {
     static let surface: Float = 1.0
-    /// Roads sit just above the texture so they never z-fight with it.
-    static let roadRadius: Float = 1.0025
+    /// Roads sit just above the ground (~600 m), low enough to line up with real roads in
+    /// close-ups; the line's own thickness keeps it clear of the texture when zoomed out.
+    static let roadRadius: Float = 1.0001
 
     /// Unit-sphere position matching SCNSphere's equirectangular texture mapping
     /// (checked against the NASA texture: arcs land on the right cities).
@@ -224,29 +225,56 @@ struct GlobePath {
         cumulative = c
     }
 
-    /// Great circle, lifted into an arc for flights.
-    static func flight(from a: Coordinate, to b: Coordinate, km: Double) -> GlobePath {
+    /// Great circle, lifted into an arc for flights. `bow` (a fraction of the distance)
+    /// swings the arc out sideways, so repeat flights and the way back get their own trail.
+    static func flight(from a: Coordinate, to b: Coordinate, km: Double, bow: Float = 0) -> GlobePath {
         let va = GlobeKit.vector(a), vb = GlobeKit.vector(b)
         let lift = Float(min(0.012 + km / 42_000, 0.19))
+        var side = simd_cross(va, vb)
+        side = simd_length(side) < 1e-6 ? .zero : simd_normalize(side)
+        let sway = bow * simd_distance(va, vb)
         let n = 120
         return GlobePath(points: (0...n).map { i in
             let s = Float(i) / Float(n)
-            return GlobeKit.slerp(va, vb, s) * (GlobeKit.roadRadius + lift * sin(.pi * s))
+            let k = sin(.pi * s)
+            let ground = simd_normalize(GlobeKit.slerp(va, vb, s) + side * sway * k)
+            return ground * (GlobeKit.roadRadius + lift * k)
         })
     }
 
     /// Follows the given road/rail polyline on the surface (or a great circle if none).
-    static func ground(from a: Coordinate, to b: Coordinate, route: [Coordinate]?) -> GlobePath {
+    /// `offset` (globe units) shifts the line to the right of travel, like a lane, so the
+    /// drive out and the drive back show as two trails; it tapers to zero at both stops.
+    static func ground(from a: Coordinate, to b: Coordinate, route: [Coordinate]?, offset: Float = 0, hop: Bool = false) -> GlobePath {
         var coords = route ?? []
+        var pts: [simd_float3]
         if coords.count < 2 {
             let va = GlobeKit.vector(a), vb = GlobeKit.vector(b)
-            return GlobePath(points: (0...60).map { GlobeKit.slerp(va, vb, Float($0) / 60) * GlobeKit.roadRadius })
+            pts = (0...60).map { GlobeKit.slerp(va, vb, Float($0) / 60) * GlobeKit.roadRadius }
+        } else {
+            // Make sure the line starts and ends exactly at the stops.
+            coords.insert(a, at: 0); coords.append(b)
+            pts = Self.dedupe(coords.map { GlobeKit.vector($0) * GlobeKit.roadRadius })
         }
-        // Make sure the line starts and ends exactly at the stops.
-        coords.insert(a, at: 0); coords.append(b)
-        let pts = coords.map { GlobeKit.vector($0) * GlobeKit.roadRadius }
-        return GlobePath(points: Self.dedupe(pts))
+        guard offset != 0, pts.count >= 2 else { return GlobePath(points: pts) }
+        let raw = GlobePath(points: pts)
+        var shifted: [simd_float3] = []
+        for (i, p) in pts.enumerated() {
+            let prev = pts[max(i - 1, 0)], next = pts[min(i + 1, pts.count - 1)]
+            var fwd = next - prev
+            if simd_length(fwd) < 1e-9 { fwd = raw.sample(0.5).tangent }
+            let up = simd_normalize(p)
+            var right = simd_cross(simd_normalize(fwd), up)
+            right = simd_length(right) < 1e-6 ? .zero : simd_normalize(right)
+            let s = raw.length > 0 ? raw.fraction(ofPoint: i) : 0
+            let taper = smoothstep(0, 0.12, s) * smoothstep(0, 0.12, 1 - s)
+            shifted.append(simd_normalize(p + right * offset * taper) * GlobeKit.roadRadius)
+        }
+        return GlobePath(points: Self.dedupe(shifted))
     }
+
+    /// Arc-length fraction (0...1) at the i-th point.
+    func fraction(ofPoint i: Int) -> Float { length > 0 ? cumulative[i] / length : 0 }
 
     private static func dedupe(_ pts: [simd_float3]) -> [simd_float3] {
         var out: [simd_float3] = []
@@ -312,7 +340,8 @@ enum Tube {
         guard points.count >= 2 else { return nil }
         var verts: [simd_float3] = [], normals: [simd_float3] = [], colors: [simd_float4] = []
         var indices: [UInt32] = []
-        let c0 = startColor.simd, c1 = endColor.simd
+        // Vertex colours are read as linear light: convert, or pastels wash out to white.
+        let c0 = startColor.linearSimd, c1 = endColor.linearSimd
         for (i, p) in points.enumerated() {
             let prev = points[max(i - 1, 0)], next = points[min(i + 1, points.count - 1)]
             var t = next - prev
@@ -337,7 +366,8 @@ enum Tube {
             for k in 0..<sides {
                 let a = UInt32(i * sides + k), b = UInt32(i * sides + (k + 1) % sides)
                 let c = a + UInt32(sides), d = b + UInt32(sides)
-                indices += [a, c, b, b, c, d]
+                // Counter-clockwise seen from outside, so the outer wall is the front face.
+                indices += [a, b, c, b, d, c]
             }
         }
         let vs = SCNGeometrySource(vertices: verts.map { SCNVector3($0) })
@@ -356,6 +386,21 @@ enum Tube {
     #pragma body
     _geometry.position.xyz += _geometry.normal * lineWidth;
     """
+
+    /// A tube with a third source: texture coordinate u = `progress[i]` per point, used by the
+    /// border trace shader to light the line up progressively.
+    static func geometry(_ points: [simd_float3], progress: [Float], sides: Int = 6) -> SCNGeometry? {
+        guard points.count >= 2, progress.count == points.count,
+              let base = geometry(points, radius: 0, sides: sides, startColor: .white, endColor: .white) else { return nil }
+        var uv: [simd_float2] = []
+        uv.reserveCapacity(points.count * sides)
+        for u in progress { for _ in 0..<sides { uv.append(simd_float2(u, 0.5)) } }
+        let data = uv.withUnsafeBufferPointer { Data(buffer: $0) }
+        let ts = SCNGeometrySource(data: data, semantic: .texcoord, vectorCount: uv.count, usesFloatComponents: true,
+                                   componentsPerVector: 2, bytesPerComponent: 4, dataOffset: 0,
+                                   dataStride: MemoryLayout<simd_float2>.stride)
+        return SCNGeometry(sources: base.sources(for: .vertex) + base.sources(for: .normal) + [ts], elements: base.elements)
+    }
 
     static func coreMaterial(width: Float = 0.002) -> SCNMaterial {
         let m = SCNMaterial()
@@ -380,6 +425,13 @@ enum Tube {
 }
 
 extension UIColor {
+    /// sRGB → linear, for vertex colours.
+    var linearSimd: simd_float4 {
+        let c = simd
+        func lin(_ x: Float) -> Float { x <= 0.04045 ? x / 12.92 : pow((x + 0.055) / 1.055, 2.4) }
+        return simd_float4(lin(c.x), lin(c.y), lin(c.z), c.w)
+    }
+
     var simd: simd_float4 {
         var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
         getRed(&r, green: &g, blue: &b, alpha: &a)

@@ -400,6 +400,8 @@ extension TravelTimeline {
     /// countries (like "Texas"), city otherwise, falling back to country.
     public func label(for placeID: Int, homeCountryCode: String?) -> String {
         guard places.indices.contains(placeID), let name = places[placeID].name else { return "Unknown" }
+        // Home is always your own town, never "California".
+        if placeID == homePlaceID, let city = name.city { return city }
         let big: Set<String> = ["US", "CA", "AU", "BR", "RU", "CN", "IN", "MX", "AR"]
         if let cc = name.countryCode, cc == homeCountryCode, big.contains(cc), let r = name.region {
             // Another city in your own state/province: "Texas -> Texas" says nothing, use the city.

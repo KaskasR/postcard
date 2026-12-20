@@ -9,7 +9,7 @@ final class PlaybackClock: @unchecked Sendable {
     private(set) var isPlaying = true
     private var anchorDate = Date()
     private var anchorT: Double = 0
-    let duration: Double
+    private(set) var duration: Double
 
     init(duration: Double) { self.duration = duration }
 
@@ -25,41 +25,59 @@ final class PlaybackClock: @unchecked Sendable {
     func pause() { anchorT = t(); isPlaying = false }
     func seek(_ t: Double) { anchorT = min(max(t, 0), duration); anchorDate = Date() }
     func restart() { anchorT = 0; anchorDate = Date(); isPlaying = true }
+
+    /// New story length (pace changed): keep the same place in the video, proportionally.
+    func setDuration(_ d: Double) {
+        let fraction = duration > 0 ? t() / duration : 0
+        duration = d
+        anchorT = min(fraction * d, d)
+        anchorDate = Date()
+    }
 }
 
 struct ReelPlayerView: View {
-    let story: Story
+    let source: ReelSource
+    @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
     @AppStorage(GlobeStyle.storageKey) private var styleRaw = GlobeStyle.satellite.rawValue
-    @State private var clock: PlaybackClock
+    @State private var options = ReelOptions.current
+    @State private var director: ReelDirector?
+    @State private var clock = PlaybackClock(duration: 1)
     @State private var photos: [String: UIImage] = [:]
+    @State private var patches: [MapPatches.Image] = []
+    @State private var patchesStyle: GlobeStyle?
+    @State private var sceneID = UUID()
     @State private var exportProgress: Double?
+    @State private var exportStage = ""
     @State private var exportedURL: URL?
     @State private var exportError: String?
     @State private var savedToPhotos = false
     @State private var scrubbing = false
     @State private var exportTask: Task<Void, Never>?
-
-    init(story: Story) {
-        self.story = story
-        _clock = State(initialValue: PlaybackClock(duration: story.duration))
-    }
+    @State private var showCustomize = false
+    @State private var showEditor = false
 
     private var style: GlobeStyle { GlobeStyle(rawValue: styleRaw) ?? .satellite }
 
     var body: some View {
         ZStack {
             PCBackground()
-            VStack(spacing: 14) {
+            VStack(spacing: 12) {
                 topBar
                 // The video itself, at its real 9:16 shape: what you see is what you export.
                 GeometryReader { geo in
                     let w = min(geo.size.width, geo.size.height * 9 / 16)
                     ZStack {
-                        GlobePreview(story: story, style: style, clock: clock)
-                            .id(style)
-                        TimelineView(.animation(paused: !clock.isPlaying)) { ctx in
-                            ReelHUD(frame: story.frame(at: clock.t(at: ctx.date)), story: story, photos: photos)
+                        if let director {
+                            GlobePreview(director: director, style: style, clock: clock, patches: patches)
+                                .id(sceneID)
+                            TimelineView(.animation(paused: !clock.isPlaying)) { ctx in
+                                ReelHUD(t: clock.t(at: ctx.date), director: director, photos: photos,
+                                        credit: patches.isEmpty ? nil : VideoExporter.mapsCredit)
+                            }
+                        } else {
+                            Color.pcInk
+                            emptyState
                         }
                     }
                     .frame(width: w, height: w * 16 / 9)
@@ -67,16 +85,67 @@ struct ReelPlayerView: View {
                     .overlay(RoundedRectangle(cornerRadius: 26, style: .continuous).stroke(Color.white.opacity(0.1), lineWidth: 1))
                     .shadow(color: .black.opacity(0.5), radius: 20, y: 10)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .contentShape(Rectangle())
                     .onTapGesture { clock.isPlaying ? clock.pause() : clock.play() }
                 }
                 bottomBar
             }
             if let p = exportProgress { exportOverlay(p) }
         }
-        .task { photos = await Self.loadPhotos(story); clock.restart() }
+        .task { rebuild(restart: true) }
+        .onChange(of: options) { _, new in
+            ReelOptions.current = new
+            rebuild()
+        }
+        .onChange(of: model.revision) { _, _ in rebuild() }
+        .onChange(of: model.pickedPhotos) { _, _ in rebuild() }
+        .onChange(of: styleRaw) { _, _ in exportedURL = nil; sceneID = UUID(); loadPatches() }
+        .sheet(isPresented: $showCustomize) {
+            ReelCustomizeView(options: $options, styleRaw: $styleRaw, source: source)
+                .presentationDetents([.medium, .large])
+                .presentationBackground(.ultraThinMaterial)
+                .presentationCornerRadius(30)
+        }
+        .sheet(isPresented: $showEditor) {
+            NavigationStack { TripEditorView(isSheet: true) }
+                .presentationDetents([.large])
+                .presentationCornerRadius(30)
+        }
         .alert("Export failed", isPresented: Binding(get: { exportError != nil }, set: { if !$0 { exportError = nil } })) {
             Button("OK") { exportError = nil }
         } message: { Text(exportError ?? "") }
+    }
+
+    private var emptyState: some View {
+        VStack(spacing: 10) {
+            Image(systemName: "airplane.departure").font(.system(size: 34)).foregroundStyle(Color.pcLilac)
+            Text("No trips to show").font(.system(.headline, design: .rounded))
+            Text("Restore a removed trip to bring it back.").font(.footnote).foregroundStyle(Color.pcSecondary)
+        }
+    }
+
+    /// Rebuilds the video from the model and the current options, keeping your place.
+    private func rebuild(restart: Bool = false) {
+        guard let story = model.story(for: source, options: options), !story.legs.isEmpty else {
+            director = nil; return
+        }
+        let d = ReelDirector(story: story)
+        director = d
+        exportedURL = nil; savedToPhotos = false
+        if restart { clock = PlaybackClock(duration: story.duration); clock.restart() } else { clock.setDuration(story.duration) }
+        sceneID = UUID()
+        Task { photos = await Self.loadPhotos(story) }
+        if patchesStyle != style || patches.isEmpty { loadPatches() }
+    }
+
+    private func loadPatches() {
+        guard let story = director?.story else { return }
+        let style = self.style
+        patchesStyle = style
+        Task {
+            let imgs = await MapPatches.fetch(for: story, style: style)
+            if style == self.style { patches = imgs }
+        }
     }
 
     static func loadPhotos(_ story: Story) async -> [String: UIImage] {
@@ -90,63 +159,78 @@ struct ReelPlayerView: View {
     private var topBar: some View {
         HStack {
             CircleIconButton(systemName: "xmark") { exportTask?.cancel(); dismiss() }
+                .accessibilityLabel("Close")
             Spacer()
-            Text(story.title).font(.system(.headline, design: .rounded, weight: .bold)).lineLimit(1)
+            Text(director?.story.title ?? "").font(.system(.headline, design: .rounded, weight: .bold)).lineLimit(1)
+                .contentTransition(.opacity)
             Spacer()
-            Menu {
-                Picker("Map", selection: $styleRaw) {
-                    ForEach(GlobeStyle.allCases) { s in Text(s.title).tag(s.rawValue) }
-                }
-            } label: {
-                Image(systemName: "globe.europe.africa.fill")
-                    .font(.system(size: 16, weight: .bold))
-                    .frame(width: 40, height: 40)
-                    .background(Circle().fill(Color.pcInk.opacity(0.55)))
-                    .overlay(Circle().stroke(Color.white.opacity(0.14), lineWidth: 1))
-            }
-            .foregroundStyle(.white)
-            .accessibilityLabel("Map style")
+            CircleIconButton(systemName: "slider.horizontal.3") { showCustomize = true }
+                .accessibilityLabel("Customise video")
         }
         .padding(.horizontal, 18).padding(.top, 4)
     }
 
     private var bottomBar: some View {
-        VStack(spacing: 14) {
+        VStack(spacing: 12) {
             TimelineView(.animation(minimumInterval: 1 / 30, paused: !clock.isPlaying || scrubbing)) { ctx in
                 let t = clock.t(at: ctx.date)
                 HStack(spacing: 10) {
                     Text(Self.time(t)).font(.caption.monospacedDigit()).foregroundStyle(Color.pcSecondary)
-                    Slider(value: Binding(get: { clock.t() }, set: { clock.seek($0) }), in: 0...story.duration) { editing in
+                    Slider(value: Binding(get: { clock.t() }, set: { clock.seek($0) }), in: 0...max(clock.duration, 0.1)) { editing in
                         scrubbing = editing
                         if editing { clock.pause() }
                     }
                     .tint(.pcLilac)
-                    Text(Self.time(story.duration)).font(.caption.monospacedDigit()).foregroundStyle(Color.pcSecondary)
+                    Text(Self.time(clock.duration)).font(.caption.monospacedDigit()).foregroundStyle(Color.pcSecondary)
+                        .contentTransition(.numericText())
                 }
             }
+            // Quick controls: speed, customise, edit trips.
+            HStack(spacing: 8) {
+                Menu {
+                    Picker("Speed", selection: $options.pace) {
+                        ForEach(ReelOptions.Pace.allCases) { p in Label(p.title, systemImage: p.symbol).tag(p) }
+                    }
+                } label: {
+                    QuickChip(title: options.pace.title, systemImage: options.pace.symbol)
+                }
+                .accessibilityLabel("Speed, \(options.pace.title)")
+                Button { showCustomize = true } label: { QuickChip(title: "Customise", systemImage: "paintpalette.fill") }
+                    .buttonStyle(PressScaleStyle())
+                Button { showEditor = true } label: { QuickChip(title: "Edit trips", systemImage: "pencil") }
+                    .buttonStyle(PressScaleStyle())
+            }
+            .sensoryFeedback(.selection, trigger: options.pace)
             HStack(spacing: 12) {
                 CircleIconButton(systemName: "backward.end.fill", size: 48) { clock.restart() }
                     .accessibilityLabel("Restart")
                 CircleIconButton(systemName: clock.isPlaying ? "pause.fill" : "play.fill", size: 56, filled: true) {
                     clock.isPlaying ? clock.pause() : clock.play()
                 }
+                .accessibilityLabel(clock.isPlaying ? "Pause" : "Play")
                 if let url = exportedURL {
                     ShareLink(item: url) {
                         Label("Share", systemImage: "square.and.arrow.up")
                     }
                     .buttonStyle(PCAccentButtonStyle())
+                    .transition(.scale(scale: 0.9).combined(with: .opacity))
                     Button { saveToPhotos(url) } label: {
                         Image(systemName: savedToPhotos ? "checkmark" : "square.and.arrow.down")
                             .font(.system(size: 18, weight: .bold)).frame(width: 48, height: 48)
+                            .contentTransition(.symbolEffect(.replace))
                     }
-                    .buttonStyle(.plain).foregroundStyle(.white)
+                    .buttonStyle(.plain).foregroundStyle(savedToPhotos ? Color.pcLime : .white)
                     .background(Circle().fill(Color.pcInk.opacity(0.55)))
                     .disabled(savedToPhotos)
+                    .accessibilityLabel(savedToPhotos ? "Saved to Photos" : "Save to Photos")
+                    .sensoryFeedback(.success, trigger: savedToPhotos) { _, new in new }
                 } else {
                     Button { export() } label: { Label("Export video", systemImage: "film.stack") }
                         .buttonStyle(PCAccentButtonStyle())
+                        .disabled(director == nil)
                 }
             }
+            .animation(.snappy(duration: 0.3), value: exportedURL != nil)
         }
         .padding(.horizontal, 18).padding(.bottom, 4)
     }
@@ -159,28 +243,41 @@ struct ReelPlayerView: View {
                     Circle().stroke(Color.pcRaised, lineWidth: 8).frame(width: 110, height: 110)
                     Circle().trim(from: 0, to: p).stroke(.pcAccent, style: StrokeStyle(lineWidth: 8, lineCap: .round))
                         .rotationEffect(.degrees(-90)).frame(width: 110, height: 110)
+                        .animation(.linear(duration: 0.2), value: p)
                     Text("\(Int(p * 100))%").font(.pcDisplay(24)).monospacedDigit()
+                        .contentTransition(.numericText(value: p))
+                        .animation(.snappy, value: Int(p * 100))
                 }
-                Text("Making your video…").font(.system(.headline, design: .rounded))
-                Text("1080 × 1920 · stays on your phone").font(.footnote).foregroundStyle(Color.pcSecondary)
+                Text(exportStage.isEmpty ? "Making your video…" : exportStage).font(.system(.headline, design: .rounded))
+                Text("1080 × 1920 · made on your phone").font(.footnote).foregroundStyle(Color.pcSecondary)
                 Button("Cancel") { exportTask?.cancel(); exportProgress = nil }.buttonStyle(PCSecondaryButtonStyle())
             }
             .padding(28).pcGlass(radius: 30)
         }
+        .transition(.opacity)
     }
 
     static func time(_ t: Double) -> String { String(format: "%d:%02d", Int(t) / 60, Int(t) % 60) }
 
     private func export() {
-        exportProgress = 0
+        guard let story = director?.story else { return }
+        withAnimation(.smooth(duration: 0.25)) { exportProgress = 0 }
+        exportStage = story.legs.contains(where: { $0.transport != .flight }) ? "Getting close-up maps…" : ""
         clock.pause()
-        let story = self.story, style = self.style
+        let style = self.style
+        let ready = patchesStyle == style ? patches : []
         exportTask = Task.detached(priority: .userInitiated) {
             do {
-                let url = try await VideoExporter().export(story: story, style: style) { p in
+                // Same close-up maps as the preview (fetched now if they weren't yet).
+                let imgs = ready.isEmpty ? await MapPatches.fetch(for: story, style: style) : ready
+                await MainActor.run { exportStage = "" }
+                let url = try await VideoExporter().export(story: story, style: style, patches: imgs) { p in
                     Task { @MainActor in if exportProgress != nil { exportProgress = p } }
                 }
-                await MainActor.run { exportedURL = url; exportProgress = nil }
+                await MainActor.run {
+                    exportedURL = url
+                    withAnimation(.smooth(duration: 0.25)) { exportProgress = nil }
+                }
             } catch is CancellationError {
                 await MainActor.run { exportProgress = nil }
             } catch {
@@ -194,16 +291,32 @@ struct ReelPlayerView: View {
             guard status == .authorized || status == .limited else { return }
             PHPhotoLibrary.shared().performChanges({
                 PHAssetCreationRequest.creationRequestForAssetFromVideo(atFileURL: url)
-            }) { ok, _ in Task { @MainActor in savedToPhotos = ok } }
+            }) { ok, _ in Task { @MainActor in withAnimation(.snappy) { savedToPhotos = ok } } }
         }
+    }
+}
+
+/// Small glass pill used for the player's quick controls.
+struct QuickChip: View {
+    let title: String
+    let systemImage: String
+    var body: some View {
+        Label(title, systemImage: systemImage)
+            .font(.system(.subheadline, design: .rounded, weight: .semibold))
+            .foregroundStyle(.white)
+            .padding(.horizontal, 12).padding(.vertical, 8)
+            .background(Capsule().fill(Color.pcRaised))
+            .overlay(Capsule().stroke(Color.white.opacity(0.1), lineWidth: 1))
+            .contentTransition(.symbolEffect(.replace))
     }
 }
 
 /// Live SceneKit view driven by the same `GlobeAnimator.apply(t:)` the exporter uses.
 struct GlobePreview: UIViewRepresentable {
-    let story: Story
+    let director: ReelDirector
     let style: GlobeStyle
     let clock: PlaybackClock
+    var patches: [MapPatches.Image] = []
 
     final class Coordinator: NSObject, SCNSceneRendererDelegate {
         let animator: GlobeAnimator
@@ -214,7 +327,7 @@ struct GlobePreview: UIViewRepresentable {
         }
     }
 
-    func makeCoordinator() -> Coordinator { Coordinator(animator: GlobeAnimator(story: story, style: style), clock: clock) }
+    func makeCoordinator() -> Coordinator { Coordinator(animator: GlobeAnimator(director: director, style: style), clock: clock) }
 
     func makeUIView(context: Context) -> SCNView {
         let view = SCNView()
@@ -226,9 +339,12 @@ struct GlobePreview: UIViewRepresentable {
         view.preferredFramesPerSecond = 60
         view.antialiasingMode = .multisampling4X
         view.backgroundColor = .black
+        context.coordinator.animator.addPatches(patches.map { MapPatch($0, emissive: style.isEmissive) })
         context.coordinator.animator.apply(t: clock.t())
         return view
     }
 
-    func updateUIView(_ view: SCNView, context: Context) {}
+    func updateUIView(_ view: SCNView, context: Context) {
+        context.coordinator.animator.addPatches(patches.map { MapPatch($0, emissive: style.isEmissive) })
+    }
 }

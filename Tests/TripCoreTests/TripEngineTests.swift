@@ -177,6 +177,50 @@ struct TripEngineTests {
         #expect(placeNear(cleaned, City.rome) == nil)
     }
 
+    @Test("A confirmed doubtful stop stays in and stops asking, even after other edits")
+    func confirmedStopStays() {
+        var r = Roll()
+        r.stay(City.austin, from: (4, 1), to: (4, 10))
+        r.add(City.rome, r.date(4, 14, 15), albums: ["WhatsApp"], filename: "IMG-20260414-WA0007.jpg")
+        r.stay(City.austin, from: (4, 18), to: (5, 10))
+        r.add(City.tokyo, r.date(5, 14, 15), albums: ["WhatsApp"], filename: "IMG-20260514-WA0001.jpg")
+        r.stay(City.austin, from: (5, 18), to: (5, 30))
+        let tl = r.engine.analyze(r.points)
+        let rome = tl.visits.first { $0.center.distanceKm(to: City.rome) < 40 }!
+        let tokyo = tl.visits.first { $0.center.distanceKm(to: City.tokyo) < 40 }!
+        #expect(rome.needsReview && tokyo.needsReview)
+
+        // "I was there" on Rome, then "Not me" on Tokyo: Rome must not come back for review.
+        let after = r.engine.analyze(r.points, rejectedPhotoIDs: Set(tokyo.photoIDs),
+                                     confirmedPhotoIDs: Set(rome.photoIDs))
+        let rome2 = after.visits.first { $0.center.distanceKm(to: City.rome) < 40 }
+        #expect(rome2 != nil)
+        #expect(rome2?.needsReview == false)
+        #expect(placeNear(after, City.tokyo) == nil)
+        #expect(after.trips.count == 1)
+    }
+
+    @Test("A transport the user picked survives re-analysis and wins over detection")
+    func transportOverride() {
+        var r = Roll()
+        r.stay(City.austin, from: (3, 1), to: (3, 13))
+        r.add(Coordinate(30.0, -96.6), r.date(3, 14, 10), speed: 30)
+        r.stay(City.houston, from: (3, 14), to: (3, 15))
+        r.stay(City.austin, from: (3, 16), to: (3, 31))
+        let tl = r.engine.analyze(r.points)
+        let out = legs(tl, from: City.austin, to: City.houston).first!
+        #expect(out.transport == .drive)
+        #expect(!out.key.isEmpty)
+
+        let edited = r.engine.analyze(r.points, rejectedPhotoIDs: [], transportOverrides: [out.key: .train])
+        let out2 = legs(edited, from: City.austin, to: City.houston).first!
+        #expect(out2.transport == .train)
+        #expect(out2.isUserSet)
+        #expect(out2.key == out.key)
+        // The way back is untouched.
+        #expect(legs(edited, from: City.houston, to: City.austin).first?.transport == .drive)
+    }
+
     @Test("Moving cities mid-year changes home instead of creating a 6-month trip")
     func movedMidYear() {
         var r = Roll()
@@ -215,7 +259,7 @@ struct TripEngineTests {
         #expect(!ForeignPhotoScorer.looksLikeMessagingFilename("IMG_4821.HEIC"))
     }
 
-    @Test("Labels: state for domestic stops in big countries, city abroad")
+    @Test("Labels: home shows its city; city abroad")
     func labels() {
         var r = Roll()
         r.stay(City.austin, from: (3, 1), to: (3, 20))
@@ -228,7 +272,8 @@ struct TripEngineTests {
             par.id: PlaceName(city: "Paris", region: "Île-de-France", country: "France", countryCode: "FR"),
         ])
         #expect(tl.homeCountryCode == "US")
-        #expect(tl.label(for: aus.id, homeCountryCode: "US") == "Texas")
+        // Home always shows its city.
+        #expect(tl.label(for: aus.id, homeCountryCode: "US") == "Austin")
         #expect(tl.label(for: par.id, homeCountryCode: "US") == "Paris")
         #expect(tl.stats.countries == ["US", "FR"])
         // Another city in the home state gets its city name, not "Texas" again.
@@ -242,7 +287,7 @@ struct TripEngineTests {
             a2.id: PlaceName(city: "Austin", region: "Texas", country: "United States", countryCode: "US"),
             hou.id: PlaceName(city: "Houston", region: "Texas", country: "United States", countryCode: "US"),
         ])
-        #expect(tl2.label(for: a2.id, homeCountryCode: "US") == "Texas")
+        #expect(tl2.label(for: a2.id, homeCountryCode: "US") == "Austin")
         #expect(tl2.label(for: hou.id, homeCountryCode: "US") == "Houston")
         #expect(tl.places[aus.id].name?.flag == "🇺🇸")
     }

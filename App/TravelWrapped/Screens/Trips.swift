@@ -56,8 +56,8 @@ struct TripEditorView: View {
                                 .foregroundStyle(Color.pcSecondary).padding(.top, 20)
                         }
                         ForEach(Array(trips.enumerated()), id: \.element.trip.start) { i, t in
-                            NavigationLink(value: TripRoute(t)) { TripRow(summary: t, index: i + 1) }
-                                .buttonStyle(PressScaleStyle(scale: 0.98))
+                            TripRow(summary: t, index: i + 1)
+                                .background(NavigationLink(value: TripRoute(t)) { EmptyView() }.opacity(0))
                                 .staggeredAppear(i, shown: shown)
                                 .swipeActions(edge: .trailing, allowsFullSwipe: true) {
                                     Button { remove(t.trip) } label: { Label("Not my trip", systemImage: "person.fill.xmark") }
@@ -69,8 +69,8 @@ struct TripEditorView: View {
                         }
                     }
                     if !model.removed.isEmpty {
-                        NavigationLink(value: RemovedBinRoute()) { binRow }
-                            .buttonStyle(PressScaleStyle(scale: 0.98))
+                        binRow
+                            .background(NavigationLink(value: RemovedBinRoute()) { EmptyView() }.opacity(0))
                             .padding(.top, 6)
                             .transition(.opacity.combined(with: .scale(scale: 0.96)))
                     }
@@ -215,8 +215,15 @@ private struct RemovedRow: View {
                     .font(.caption).foregroundStyle(Color.pcSecondary)
             }
             Spacer()
-            Button(action: onRestore) { Label("Restore", systemImage: "arrow.uturn.backward") }
-                .buttonStyle(PCSecondaryButtonStyle())
+            Button(action: onRestore) {
+                Label("Restore", systemImage: "arrow.uturn.backward")
+                    .font(.system(.subheadline, design: .rounded, weight: .bold))
+                    .foregroundStyle(Color.pcInk)
+                    .padding(.horizontal, 12).padding(.vertical, 8)
+                    .background(Capsule().fill(Color.pcLime))
+                    .fixedSize()
+            }
+            .buttonStyle(PressScaleStyle())
                 .accessibilityLabel("Restore \(item.title)")
         }
         .padding(12).pcCard(radius: 22)

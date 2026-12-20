@@ -104,6 +104,10 @@ final class AppModel {
         if Set(main.map(\.placeID)).count > 1, countries.count == 1, countries.first != tl.homeCountryCode,
            let country = places.first?.country {
             name = country
+        } else if Set(main.map(\.placeID)).count > 1,
+                  let summary = Insights.trips(tl, label: { label($0) }).first(where: { $0.trip.id == trip.id }) {
+            // Several countries: the same "London · Paris · Rome" title as the trips list.
+            name = summary.title
         }
         return Story(timeline: tl, title: name, legIDs: Set(trip.legIDs), routes: routes, options: options, picks: pickedPhotos)
     }

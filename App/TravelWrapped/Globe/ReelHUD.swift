@@ -132,7 +132,7 @@ struct ReelHUD: View {
     private func polaroid(_ img: UIImage, date: Date?, u: CGFloat) -> some View {
         VStack(spacing: 6 * u) {
             Image(uiImage: img).resizable().scaledToFill()
-                .frame(width: 136 * u, height: 136 * u).clipped()
+                .frame(width: 124 * u, height: 124 * u).clipped()
             if let date {
                 Text(date.formatted(.dateTime.month(.abbreviated).day().year()))
                     .font(.custom("Noteworthy-Bold", size: 12 * u))
@@ -195,9 +195,9 @@ struct DateTicker: View {
         let flip = flipState()
         HStack(spacing: 3 * u) {
             Dial(date: date, u: u)
-            FlapTile(old: flip.old.map { Self.day($0) }, new: Self.day(date), progress: flip.progress, width: 21, u: u)
-            FlapTile(old: flip.old.map { Self.month($0) }, new: Self.month(date), progress: flip.progress, width: 29, u: u)
-            FlapTile(old: flip.old.map { Self.year($0) }, new: Self.year(date), progress: flip.progress, width: 35, u: u)
+            FlapTile(old: flip.old.map { Self.day($0) }, new: Self.day(date), progress: flip.progress, width: 22, u: u)
+            FlapTile(old: flip.old.map { Self.month($0) }, new: Self.month(date), progress: flip.progress, width: 32, u: u)
+            FlapTile(old: flip.old.map { Self.year($0) }, new: Self.year(date), progress: flip.progress, width: 38, u: u)
         }
         .padding(.horizontal, 5 * u).padding(.vertical, 4 * u)
         .background(Capsule().fill(Color.pcInk.opacity(0.5)))
@@ -232,7 +232,7 @@ private struct FlapTile: View {
     let u: CGFloat
 
     var body: some View {
-        let h = 17 * u
+        let h = 19 * u
         let flipping = old != nil && old != new && progress < 1
         ZStack {
             // Static halves: the new top, and the old bottom until the flap covers it.
@@ -256,7 +256,7 @@ private struct FlapTile: View {
 
     private func half(_ text: String, top: Bool, h: CGFloat) -> some View {
         Text(text)
-            .font(.system(size: 10.5 * u, weight: .heavy, design: .rounded)).monospacedDigit()
+            .font(.system(size: 11.5 * u, weight: .heavy, design: .rounded)).monospacedDigit()
             .foregroundStyle(.white)
             .frame(width: width * u, height: h)
             .background(RoundedRectangle(cornerRadius: 3.5 * u, style: .continuous).fill(Color(white: 0.16)))
@@ -277,15 +277,15 @@ private struct Dial: View {
         let isDay = hour >= 6 && hour < 18
         let phase = isDay ? (hour - 6) / 12 : ((hour - 18 + 24).truncatingRemainder(dividingBy: 24)) / 12
         let angle = Double.pi * (1 - phase)
-        let s = 17 * u
-        let r = s * 0.36
+        let s = 19 * u
+        let r = s * 0.3
         ZStack {
             Circle().fill(isDay ? Color(hex: 0x3B2F55) : Color(hex: 0x1B1530))
             Image(systemName: isDay ? "sun.max.fill" : "moon.fill")
-                .font(.system(size: 6.5 * u, weight: .bold))
+                .font(.system(size: 7.5 * u, weight: .bold))
                 .foregroundStyle(isDay ? Color(hex: 0xFFD66E) : Color.pcLilac)
-                .offset(x: CGFloat(cos(angle)) * r, y: -CGFloat(sin(angle)) * r + 2.2 * u)
-            Rectangle().fill(Color.white.opacity(0.35)).frame(width: s * 0.78, height: 0.7 * u).offset(y: 3.4 * u)
+                .offset(x: CGFloat(cos(angle)) * r, y: -CGFloat(sin(angle)) * r + 1.5 * u)
+            Rectangle().fill(Color.white.opacity(0.3)).frame(width: s * 0.78, height: 0.7 * u).offset(y: 4.2 * u)
         }
         .frame(width: s, height: s)
         .clipShape(Circle())

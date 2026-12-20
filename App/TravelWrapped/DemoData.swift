@@ -18,7 +18,8 @@ enum DemoData {
 
     static let lisbon = City(name: PlaceName(city: "Lisbon", region: "Lisbon", country: "Portugal", countryCode: "PT"), c: Coordinate(38.7223, -9.1393))
 
-    static let all = [austin, houston, newYork, denver, mexicoCity, london, paris, rome, tokyo, lisbon]
+    static let reykjavik = City(name: PlaceName(city: "Reykjavík", region: "Capital Region", country: "Iceland", countryCode: "IS"), c: Coordinate(64.1466, -21.9426))
+    static let all = [austin, houston, newYork, denver, mexicoCity, london, paris, rome, tokyo, lisbon, reykjavik]
 
     static func timeline(year: Int) -> TravelTimeline {
         var tl = TripEngine(calendar: utc).analyze(points(year: year))
@@ -89,7 +90,10 @@ enum DemoData {
         // A friend's photo sent over AirDrop: different phone, one shot, far away. Goes to review.
         add(lisbon.c, date(9, 12, 18), label: "Lisbon", make: "samsung", model: "SM-S928B")
         stay(tokyo, (10, 10), (10, 18))
-        stay(austin, (10, 19), (12, 15))
+        stay(austin, (10, 19), (11, 2))
+        // Another one: a group-chat photo from a friend's Pixel. Also goes to review.
+        add(reykjavik.c, date(11, 3, 14), label: "Reykjavík", make: "Google", model: "Pixel 9")
+        stay(austin, (11, 4), (12, 15))
 
         return points
     }

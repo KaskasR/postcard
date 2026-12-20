@@ -291,7 +291,8 @@ private struct StaggeredAppear: ViewModifier {
 struct UndoToast: View {
     @Environment(AppModel.self) private var model
     var body: some View {
-        if let item = model.lastRemoved {
+        // Only right after a removal: never a stale one when you open a screen later.
+        if let item = model.lastRemoved, Date().timeIntervalSince(item.removedAt) < 5 {
             HStack(spacing: 12) {
                 Image(systemName: "trash.fill").font(.system(size: 13, weight: .bold)).foregroundStyle(Color.pcPink)
                 VStack(alignment: .leading, spacing: 1) {
@@ -305,6 +306,7 @@ struct UndoToast: View {
                     .accessibilityHint("Brings the \(item.kind == .trip ? "trip" : "stop") back")
             }
             .padding(.horizontal, 16).padding(.vertical, 12)
+            .background(RoundedRectangle(cornerRadius: 22, style: .continuous).fill(Color.pcPlum.opacity(0.92)))
             .pcGlass(radius: 22)
             .shadow(color: .black.opacity(0.4), radius: 16, y: 6)
             .padding(.horizontal, 20)

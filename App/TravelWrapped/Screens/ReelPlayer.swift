@@ -71,7 +71,7 @@ struct ReelPlayerView: View {
                         if let director {
                             GlobePreview(director: director, style: style, clock: clock, patches: patches)
                                 .id(sceneID)
-                            TimelineView(.animation(paused: !clock.isPlaying)) { ctx in
+                            TimelineView(.animation(paused: !clock.isPlaying && !scrubbing)) { ctx in
                                 ReelHUD(t: clock.t(at: ctx.date), director: director, photos: photos,
                                         credit: patches.isEmpty ? nil : VideoExporter.mapsCredit)
                             }
@@ -103,7 +103,7 @@ struct ReelPlayerView: View {
         .sheet(isPresented: $showCustomize) {
             ReelCustomizeView(options: $options, styleRaw: $styleRaw, source: source)
                 .presentationDetents([.medium, .large])
-                .presentationBackground(.ultraThinMaterial)
+                .presentationBackground(Color.pcInk.opacity(0.97))
                 .presentationCornerRadius(30)
         }
         .sheet(isPresented: $showEditor) {

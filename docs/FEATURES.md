@@ -20,6 +20,33 @@ Everything below was built and tested: frame-by-frame renders of the video on th
 | Place pins on the map | "🇬🇧 London" pills pinned to the place (2D overlay, so they stay sharp at any zoom). The new place pops in, the previous one steps back, the one before fades out, so at most two are clear at once. Pins keep clear of the km counter and flip below their dot when they'd collide | `ReelDirector.overlay`, `ReelHUD` |
 | Microinteractions | Sliding tab-bar highlight with a symbol bounce and haptic, press-down on cards and buttons, count-up numbers, carousel cards that ease at the edges, a gently breathing Play button, passport stamps that "thunk" in, success haptics on export and save, staggered list entry. All respect Reduce Motion | `Theme/Components.swift` (`Motion`, `PressScaleStyle`) |
 
+## Round 3 (after your second phone test)
+
+- **Globe tab options trimmed.** Its sheet is now "Globe look": map, colours and Separate flight arcs. Speed, vehicles and the video extras only appear in the video's Customise.
+- **Repeat drives brighten one road.** Flights still get an arc per journey (when Separate flight arcs is on). A drive, train or boat taken more than once stays one line that gets a little brighter each time; the way back reuses the way out's road so they lie exactly on top of each other. Same on the globe and in videos.
+- **Edits are kept per year.** Removed trips and stops, confirmed photos, transport choices and picked photos are saved for each year, so switching 2026 → 2025 → 2026 keeps everything.
+- **Bigger place names, never overlapping.** About 1.5× larger. When two would touch, the less important one fades out (the place you tapped first, then home, then the places you visited most) and comes back as you zoom in. Names grow a little when you zoom in.
+- **Change video photo** is now a full-width button with a preview of the current photo, and the trip's picture (trips list, trip page, Home, postcards) follows your choice.
+- **Stray photos no longer split trips.** A friend's photo from home (or anywhere) in the middle of a trip:
+  - if it's physically impossible (you were in Kyoto just before and after), it's left out without asking;
+  - if it's possible but unlikely, it's held out of the trip and shown on the trip page: "Not me" removes it, "I was home" splits the trip;
+  - if it's believable and did split the trip, the first half shows "One trip with the next? Join" (only when the stay at home is at most 3 days with 5 photos or fewer). Join puts those home photos in Removed; restoring them splits the trips again.
+  - Undoing a "Not me" on a doubtful stop now puts it back exactly as it was (asking again), instead of confirming it.
+  - Also fixed in the engine: strays in a row, strays at a trip's start or end, duplicates, and New Year trip dates. 13 new engine tests (28 total).
+- **Island hops are flights.** When Apple Maps says there's no road (Honolulu → Maui), a "drive" becomes a flight (a boat for crossings under 120 km). Your own transport choice always wins.
+- **No two places share a name.** Places that would both read "Hawaii" use their city names (Honolulu, Kula) on the globe, in trips and in videos.
+- **Play button** turns back into Play at the end of a video.
+- **Photos that can't download** (phone out of space) fall back to the small preview already on the phone.
+
+### Your second log
+- "Failed to decode image / 3303": one photo couldn't be read, most likely because the phone is nearly full. Covered by the fallback above.
+- "Modifying state during view update": could not be reproduced in the simulator after going through every screen with the log open.
+- Haptics, context-menu, "assetsd was interrupted" and the rest: iOS messages, not the app.
+
+### Known limits
+- A stray dated a few hours after your last photo at home, in the country you're travelling to, can still add an early stop (it looks the same as your own photo with a wrong clock).
+- A lone home photo between two separate trips can be flagged "only one photo here"; answering "Not me" to that joins the two trips.
+
 ## Fixes after your phone test (round 2.1)
 
 - **Trips in "Edit trips" (from the video) couldn't be opened, nor could Removed.** The sheet had no navigation targets (the log's "no matching navigationDestination"). They now live on the editor itself, so it works in the tab and in the sheet.
@@ -63,5 +90,5 @@ Settings now says that the areas you travelled are sent to Apple Maps (no photos
 
 ## Launch arguments (for development)
 
-`-demo` (sample year, now with two doubtful stops), `-tab explore|trips|passport|settings`, `-reel`, `-review`.
+`-demo` (sample year: one doubtful stop to review, plus a friend's Lisbon photo the app leaves out by itself), `-demoStrays` (with `-demo`: a held stray in the Mexico City trip and a split Colorado trip to Join), `-tab explore|trips|passport|settings`, `-reel`, `-review`.
 Scripts: `tools/sim_run.sh` (simulator), `tools/render_frames.sh <outdir> [-times 1.0,2.5] [-palette sunset] [-vehicleSet toy] [-noTrails] [-noPatches] [-legs 4-7]` (video frames on the Mac), `tools/render_vehicles.sh` (vehicle set sheets).

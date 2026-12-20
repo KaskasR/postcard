@@ -45,7 +45,10 @@ enum DemoData {
         return names
     }
 
-    static func points(year: Int) -> [PhotoPoint] {
+    /// - Parameter strays: also add stray photos at home in the middle of two trips (the
+    ///   `-demoStrays` testing flag): one too quick to be real (held for review, Mexico City)
+    ///   and one believable that splits the Colorado trip (offers "Join").
+    static func points(year: Int, strays: Bool = false) -> [PhotoPoint] {
         var cal = Calendar(identifier: .gregorian)
         cal.timeZone = TimeZone(identifier: "UTC")!
         var points: [PhotoPoint] = []
@@ -87,7 +90,8 @@ enum DemoData {
         stay(austin, (6, 25), (8, 20))
         stay(denver, (8, 21), (8, 25))
         stay(austin, (8, 26), (10, 9))
-        // A friend's photo sent over AirDrop: different phone, one shot, far away. Goes to review.
+        // A friend's photo sent over AirDrop: different phone, one shot, in Lisbon an hour after
+        // an Austin photo and back by morning. Impossible, so it's left out without asking.
         add(lisbon.c, date(9, 12, 18), label: "Lisbon", make: "samsung", model: "SM-S928B")
         stay(tokyo, (10, 10), (10, 18))
         stay(austin, (10, 19), (11, 2))
@@ -95,6 +99,13 @@ enum DemoData {
         add(reykjavik.c, date(11, 3, 14), label: "Reykjavík", make: "Google", model: "Pixel 9")
         stay(austin, (11, 4), (12, 15))
 
+        if strays {
+            add(mexicoCity.c, date(5, 2, 23), label: "Mexico City")
+            add(austin.c, date(5, 3, 3), label: "Austin")
+            add(mexicoCity.c, date(5, 3, 6), label: "Mexico City")
+            add(austin.c, date(8, 23, 21), label: "Austin")
+            points.sort { $0.date < $1.date }
+        }
         return points
     }
 }

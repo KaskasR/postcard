@@ -91,13 +91,20 @@ public struct TripEngine: Sendable {
         flagSingletons(&visits, confirmed: confirmedPhotoIDs)
         let homeByMonth = homes(visits: visits, places: places)
         absorbLocalArea(&visits, places: places, homeByMonth: homeByMonth)
-        var legs = buildLegs(visits: visits, places: places, transit: transit)
+        let detours = flagDetours(&visits, confirmed: confirmedPhotoIDs)
+        // A doubtful detour home in the middle of a trip waits for the user's answer instead
+        // of splitting the trip in two: it stays in `visits` (so it can be reviewed) but out of
+        // the route, and the stops either side of it join up again.
+        let held = visits.filter { detours.contains($0.id) && $0.placeID == homeByMonth[monthKey($0.start)] }
+        let route = joinBackToBack(visits.filter { v in !held.contains { $0.id == v.id } })
+        visits = (route + held).sorted { $0.start < $1.start }
+        var legs = buildLegs(visits: route, places: places, transit: transit)
         for i in legs.indices {
             if let t = transportOverrides[legs[i].key] {
                 legs[i].transport = t; legs[i].confidence = 1; legs[i].isUserSet = true
             }
         }
-        let trips = buildTrips(visits: visits, legs: legs, places: places, homeByMonth: homeByMonth)
+        let trips = buildTrips(visits: route, legs: legs, places: places, homeByMonth: homeByMonth)
         let stats = summarize(visits: visits, places: places, legs: legs, trips: trips, homeByMonth: homeByMonth)
         return TravelTimeline(verdicts: verdicts, places: places, visits: visits, legs: legs,
                               trips: trips, homeByMonth: homeByMonth, stats: stats)
@@ -199,6 +206,32 @@ public struct TripEngine: Sendable {
         }
     }
 
+    /// A detour in the middle of a trip that's too short to be real: a stop of a photo or
+    /// two, far from where you were just before and just after (Kyoto, home for an evening,
+    /// Kyoto again), with less time there than the journey there and back would take. A
+    /// friend's photo looks like that; a real side trip doesn't. The scorer already drops the
+    /// physically impossible ones, so these are only asked about. Returns the flagged ids.
+    func flagDetours(_ visits: inout [Visit], confirmed: Set<String>) -> Set<Int> {
+        var flagged = Set<Int>()
+        guard visits.count >= 3 else { return flagged }
+        for i in 1..<(visits.count - 1) where visits[i].photoIDs.count <= 3
+            && !visits[i].photoIDs.contains(where: confirmed.contains) {
+            let prev = visits[i - 1], v = visits[i], next = visits[i + 1]
+            let out = prev.center.distanceKm(to: v.center), back = v.center.distanceKm(to: next.center)
+            // Out and back: far from both sides, which are closer to each other than to it.
+            guard out > config.singletonDistanceKm, back > config.singletonDistanceKm,
+                  prev.center.distanceKm(to: next.center) < back else { continue }
+            let travel = scorer.minTravelHours(out) + scorer.minTravelHours(back)
+            let window = next.start.timeIntervalSince(prev.end) / 3600
+            if window - travel < travel {
+                visits[i].needsReview = true
+                visits[i].reviewReasons.append("a short hop far from where you were before and after")
+                flagged.insert(v.id)
+            }
+        }
+        return flagged
+    }
+
     // MARK: Home
 
     func monthKey(_ d: Date) -> String {
@@ -267,6 +300,11 @@ public struct TripEngine: Sendable {
                 visits[i].reviewReasons = []
             }
         }
+        visits = joinBackToBack(visits)
+    }
+
+    /// Joins back-to-back visits at the same place into one stay (the first part's id stays).
+    func joinBackToBack(_ visits: [Visit]) -> [Visit] {
         var merged: [Visit] = []
         for v in visits {
             if var last = merged.last, last.placeID == v.placeID {
@@ -280,7 +318,7 @@ public struct TripEngine: Sendable {
                 merged.append(v)
             }
         }
-        visits = merged
+        return merged
     }
 
     // MARK: Legs
@@ -351,10 +389,11 @@ public struct TripEngine: Sendable {
         func close() {
             guard !run.isEmpty else { return }
             let ids = Set(run.map(\.id))
-            // Include the legs out of and back home.
+            // Include the legs out of and back home. A trip still going at either end of the
+            // year (New Year abroad) has no leg out or back: it starts or ends at its stops.
             let tripLegs = legs.filter { ids.contains($0.toVisitID) || ids.contains($0.fromVisitID) }
-            let start = tripLegs.first?.departure ?? run.first!.start
-            let end = tripLegs.last?.arrival ?? run.last!.end
+            let start = tripLegs.first { $0.toVisitID == run.first!.id }?.departure ?? run.first!.start
+            let end = tripLegs.last { $0.fromVisitID == run.last!.id }?.arrival ?? run.last!.end
             // Days actually evidenced by photos away from home.
             let days = (calendar.dateComponents([.day], from: calendar.startOfDay(for: run.first!.start),
                                                 to: calendar.startOfDay(for: run.last!.end)).day ?? 0) + 1
@@ -455,7 +494,34 @@ extension TravelTimeline {
         ids += points.filter {
             $0.date > before && $0.date < after && !seen.contains($0.id)
                 && $0.coordinate.distanceKm(to: center) > homeRadiusKm
+                && !isExcluded($0.id)  // never part of the trip; restoring it must not bring it in
         }.map(\.id)
         return ids
+    }
+
+    private func isExcluded(_ id: String) -> Bool {
+        if case .excluded = verdicts[id] { return true }
+        return false
+    }
+
+    /// Doubtful stops at home in the middle of `trip` (a friend's photo from home, sent while
+    /// you were away). They're left out of the trip, so they don't split it, until the user
+    /// answers: "Not me" removes them (like a stop), "I was there" splits the trip around them.
+    public func heldVisits(in trip: Trip) -> [Visit] {
+        visits.filter {
+            $0.needsReview && $0.start > trip.start && $0.end < trip.end && !trip.visitIDs.contains($0.id)
+        }
+    }
+
+    /// The stay at home between `trip` and the next trip, when it's short enough (at most
+    /// `maxDays` between the last stop of one and the first stop of the other) that the two
+    /// may really be one trip split by stray photos. Removing its photos (the same "Not me" as
+    /// a stop) joins the two trips; restoring them splits them again. nil otherwise.
+    public func homeStay(after trip: Trip, maxDays: Double = 3) -> Visit? {
+        guard let i = trips.firstIndex(where: { $0.id == trip.id }), i + 1 < trips.count,
+              let last = trip.visitIDs.last.flatMap(visit), let first = trips[i + 1].visitIDs.first.flatMap(visit),
+              first.start.timeIntervalSince(last.end) <= maxDays * 86_400 else { return nil }
+        let between = visits.filter { $0.start > last.end && $0.end < first.start }
+        return between.count == 1 ? between[0] : nil
     }
 }

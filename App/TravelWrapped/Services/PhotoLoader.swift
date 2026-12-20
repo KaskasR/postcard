@@ -32,8 +32,20 @@ final class PhotoLoader: @unchecked Sendable {
         opts.deliveryMode = .highQualityFormat
         opts.resizeMode = .fast
         opts.isNetworkAccessAllowed = network
-        return await withCheckedContinuation { cont in
-            manager.requestImage(for: asset, targetSize: size, contentMode: contentMode, options: opts) { img, _ in
+        if let img = await request(asset, size: size, contentMode: contentMode, options: opts) { return img }
+        // The full photo couldn't be read or downloaded (a damaged file, or iCloud can't fetch
+        // it because the phone is out of space): the small thumbnail on the phone still works.
+        let fallback = PHImageRequestOptions()
+        fallback.deliveryMode = .fastFormat
+        fallback.resizeMode = .fast
+        fallback.isNetworkAccessAllowed = false
+        return await request(asset, size: size, contentMode: contentMode, options: fallback)
+    }
+
+    private func request(_ asset: PHAsset, size: CGSize, contentMode: PHImageContentMode,
+                         options: PHImageRequestOptions) async -> UIImage? {
+        await withCheckedContinuation { cont in
+            manager.requestImage(for: asset, targetSize: size, contentMode: contentMode, options: options) { img, _ in
                 cont.resume(returning: img)
             }
         }
@@ -49,6 +61,11 @@ final class PhotoLoader: @unchecked Sendable {
         opts.isNetworkAccessAllowed = true
         var result: UIImage?
         manager.requestImage(for: asset, targetSize: size, contentMode: .aspectFill, options: opts) { img, _ in result = img }
+        if result == nil {
+            opts.deliveryMode = .fastFormat
+            opts.isNetworkAccessAllowed = false
+            manager.requestImage(for: asset, targetSize: size, contentMode: .aspectFill, options: opts) { img, _ in result = img }
+        }
         return result
     }
 

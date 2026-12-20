@@ -19,16 +19,14 @@ final class ReelDirector {
         self.story = story
         var paths: [GlobePath] = []
         for leg in story.legs {
-            let trails = story.options.separateTrails
             if leg.transport == .flight {
                 // Each repeat (and every way back) bows out to its own side of the great circle.
-                let bow: Float = trails ? 0.045 + 0.04 * Float(leg.trailIndex) : 0
+                let bow: Float = story.options.separateTrails ? 0.045 + 0.04 * Float(leg.trailIndex) : 0
                 paths.append(GlobePath.flight(from: leg.from, to: leg.to, km: leg.distanceKm, bow: bow))
             } else {
-                // Ground trails run side by side, like two lanes: always offset to the right.
-                let lane = 2.4 * GlobeAnimator.lineWidth(altitude: CameraTrack.baseHeight(leg))
-                let offset: Float = trails ? lane * (0.6 + Float(leg.trailIndex)) : 0
-                paths.append(GlobePath.ground(from: leg.from, to: leg.to, route: leg.route, offset: offset,
+                // Ground trips stay on the road: a repeat runs over the same line, which
+                // brightens (see `ReelOptions.repeatLevel`) instead of becoming a second line.
+                paths.append(GlobePath.ground(from: leg.from, to: leg.to, route: leg.route,
                                               hop: leg.transport == .boat))
             }
         }

@@ -18,6 +18,9 @@ final class PlaybackClock: @unchecked Sendable {
         return min(anchorT + now.timeIntervalSince(anchorDate), duration)
     }
 
+    /// Playing, and not yet at the end (the clock stops itself at the last frame).
+    func isRunning(at now: Date = Date()) -> Bool { isPlaying && t(at: now) < duration }
+
     func play() {
         if t() >= duration { anchorT = 0 }
         anchorDate = Date(); isPlaying = true
@@ -87,7 +90,7 @@ struct ReelPlayerView: View {
                     .shadow(color: .black.opacity(0.5), radius: 20, y: 10)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .contentShape(Rectangle())
-                    .onTapGesture { clock.isPlaying ? clock.pause() : clock.play() }
+                    .onTapGesture { clock.isRunning() ? clock.pause() : clock.play() }
                 }
                 bottomBar
             }
@@ -211,10 +214,14 @@ struct ReelPlayerView: View {
             HStack(spacing: 12) {
                 CircleIconButton(systemName: "backward.end.fill", size: 48) { clock.restart() }
                     .accessibilityLabel("Restart")
-                CircleIconButton(systemName: clock.isPlaying ? "pause.fill" : "play.fill", size: 56, filled: true) {
-                    clock.isPlaying ? clock.pause() : clock.play()
+                // At the end the button turns back into Play (and plays from the start).
+                TimelineView(.periodic(from: .now, by: 0.25)) { ctx in
+                    let running = clock.isRunning(at: ctx.date)
+                    CircleIconButton(systemName: running ? "pause.fill" : "play.fill", size: 56, filled: true) {
+                        clock.isRunning() ? clock.pause() : clock.play()
+                    }
+                    .accessibilityLabel(running ? "Pause" : "Play")
                 }
-                .accessibilityLabel(clock.isPlaying ? "Pause" : "Play")
                 if let url = exportedURL {
                     ShareLink(item: url) {
                         Label("Share", systemImage: "square.and.arrow.up")

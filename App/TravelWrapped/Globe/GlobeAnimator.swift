@@ -28,7 +28,7 @@ final class GlobeAnimator {
     private var patches: [MapPatch] = []
     private let patchRoot = SCNNode()
     // Shared by every route, so one value per frame sets all line widths.
-    private let coreMaterial = Tube.coreMaterial()
+    private let coreMaterials = (0...3).map { Tube.coreMaterial(level: $0) }
     private let glowMaterial = Tube.glowMaterial()
 
     convenience init(story: Story, style: GlobeStyle = .current) {
@@ -54,7 +54,8 @@ final class GlobeAnimator {
 
         for leg in story.legs {
             let core = SCNNode(), glow = SCNNode()
-            core.renderingOrder = 10; glow.renderingOrder = 11
+            core.renderingOrder = 10 + options.repeatLevel(leg.transport, trailIndex: leg.trailIndex)
+            glow.renderingOrder = 15
             scene.rootNode.addChildNode(glow)
             scene.rootNode.addChildNode(core)
             arcs.append((core, glow))
@@ -142,7 +143,7 @@ final class GlobeAnimator {
             }
         }
         let width = Self.lineWidth(altitude: cam.altitude)
-        coreMaterial.setValue(NSNumber(value: width), forKey: "lineWidth")
+        for m in coreMaterials { m.setValue(NSNumber(value: width), forKey: "lineWidth") }
         glowMaterial.setValue(NSNumber(value: width * 2.8), forKey: "lineWidth")
 
         for trace in traces { trace.apply(t: t, altitude: cam.altitude) }
@@ -208,9 +209,10 @@ final class GlobeAnimator {
         guard fraction > 0.002 else { core.geometry = nil; glow.geometry = nil; return }
         let leg = story.legs[i]
         let pts = director.paths[i].prefix(fraction)
-        let (c0, c1) = story.options.palette.colors(for: leg.transport)
+        let level = story.options.repeatLevel(leg.transport, trailIndex: leg.trailIndex)
+        let (c0, c1) = story.options.palette.colors(for: leg.transport, repeat: level)
         core.geometry = Tube.geometry(pts, radius: 0, sides: 6, startColor: c0, endColor: c1)
-        core.geometry?.firstMaterial = coreMaterial
+        core.geometry?.firstMaterial = coreMaterials[level]
         glow.geometry = Tube.geometry(pts, radius: 0, sides: 8, startColor: c0, endColor: c1)
         glow.geometry?.firstMaterial = glowMaterial
     }

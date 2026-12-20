@@ -10,7 +10,8 @@ struct ReelOptions: Codable, Equatable, Sendable {
     var showPhotos = true
     /// The little flip-date ticker that runs along with the trip.
     var showDate = true
-    /// Every leg draws its own trail, even to a place you've been before (like mult.dev).
+    /// Repeat flights (and the way back) each get their own arc, like mult.dev. Ground
+    /// trips never split: a repeat drive brightens the same road instead.
     var separateTrails = true
     /// Trace and flash a country's border the first time the video enters it.
     var countryGlow = true
@@ -46,6 +47,12 @@ struct ReelOptions: Codable, Equatable, Sendable {
     }
 
     init() {}
+
+    /// How many times this path has been drawn before (0 = a fresh line). Flights with
+    /// separate arcs on always get a fresh arc; everything else brightens one shared line.
+    func repeatLevel(_ transport: Transport, trailIndex: Int) -> Int {
+        transport == .flight && separateTrails ? 0 : min(trailIndex, 3)
+    }
 
     // Tolerant decoding: options added later fall back to their defaults.
     init(from decoder: Decoder) throws {
@@ -138,6 +145,15 @@ enum RoutePalette: String, Codable, CaseIterable, Identifiable, Sendable {
         case (.mono, .train): return (UIColor(hex: 0xE6ECF4), UIColor(white: 1, alpha: 1))
         case (.mono, .boat): return (UIColor(hex: 0xE3F2F0), UIColor(white: 1, alpha: 1))
         }
+    }
+
+    /// A repeat over the same road (or the same arc, with separate arcs off) isn't a new
+    /// line: the line just gets subtly brighter each time.
+    func colors(for t: Transport, repeat level: Int) -> (UIColor, UIColor) {
+        let (a, b) = colors(for: t)
+        guard level > 0 else { return (a, b) }
+        let k = CGFloat(min(level, 3)) * 0.14
+        return (a.mixed(with: .white, k), b.mixed(with: .white, k))
     }
 
     /// The vehicle's accent (fin, roof, stripe): the trail's starting colour.

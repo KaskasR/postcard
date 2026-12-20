@@ -21,7 +21,7 @@ struct HomeView: View {
     }
 
     @ViewBuilder private func content(_ tl: TravelTimeline) -> some View {
-        let trips = Insights.trips(tl) { model.label($0) }
+        let trips = Insights.trips(tl, picks: model.pickedPhotos) { model.label($0) }
         let insights = Insights.compute(tl) { model.label($0) }
         let story = model.story
         ScrollView {

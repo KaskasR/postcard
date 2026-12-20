@@ -11,8 +11,16 @@ public struct ForeignPhotoScorer: Sendable {
         public var ownerDeviceShare = 0.3
         public var ownerDeviceWindowDays = 45.0
         public var ownerDeviceMinPhotosInWindow = 8
-        /// Faster than an airliner can plausibly go between two photos.
-        public var impossibleSpeedKmh = 1100.0
+        /// The quickest door-to-door journeys (see `minTravelHours`): a fast train, or a
+        /// plane plus 45 minutes at the airports. Generous on purpose: only the truly impossible
+        /// is excluded without asking.
+        public var groundSpeedKmh = 250.0
+        public var flightSpeedKmh = 950.0
+        public var airportHours = 0.75
+        /// Jumps shorter than this are never called impossible (GPS noise, fast trains).
+        public var minJumpKm = 100.0
+        /// More far-away photos in a row than this are a real stay, not strays (see `score`).
+        public var maxStrayPhotos = 10
         public var reviewThreshold = 0.35
         public var excludeThreshold = 0.75
         public var messagingAlbumKeywords = ["whatsapp", "telegram", "messenger", "signal", "wechat", "line", "viber", "snapchat", "instagram", "downloads", "saved"]
@@ -80,14 +88,32 @@ public struct ForeignPhotoScorer: Sendable {
             }
         }
 
-        // Impossible jumps: compare each photo with its nearest believable neighbours.
-        for (i, p) in points.enumerated() {
+        // Impossible jumps: a few photos far away (a friend's, sent from home or another trip)
+        // between two of yours, when the time between those two isn't enough to go by way of
+        // them. Only the total time counts, so a photo with a wrong clock can't trip it, and
+        // strays in a row are judged together.
+        var flagged = Set<Int>()
+        for i in points.indices where !flagged.contains(i) {
+            let p = points[i]
             guard let prev = neighbour(of: i, in: points, step: -1, doubt: doubt),
-                  let next = neighbour(of: i, in: points, step: 1, doubt: doubt) else { continue }
-            let inSpeed = speedKmh(prev, p), outSpeed = speedKmh(p, next)
-            let anchorsAgree = prev.coordinate.distanceKm(to: next.coordinate) < 100
-            if inSpeed > config.impossibleSpeedKmh && outSpeed > config.impossibleSpeedKmh && anchorsAgree {
-                add(p.id, 0.8, "impossible jump: you were near \(fmt(prev.coordinate)) just before and after")
+                  prev.coordinate.distanceKm(to: p.coordinate) > config.minJumpKm else { continue }
+            // Walk on to the first believable photo you could have reached straight from `prev`.
+            var run = [i], hours = minTravelHours(prev.coordinate.distanceKm(to: p.coordinate))
+            for j in (i + 1)..<min(i + 1 + config.maxStrayPhotos, points.count) {
+                let q = points[j], last = points[run.last!]
+                if (doubt[q.id]?.0 ?? 0) >= config.reviewThreshold { continue }  // no evidence either way
+                let window = q.date.timeIntervalSince(prev.date) / 3600
+                if window >= minTravelHours(prev.coordinate.distanceKm(to: q.coordinate)) {
+                    if window < hours + minTravelHours(last.coordinate.distanceKm(to: q.coordinate)) {
+                        for k in run {
+                            add(points[k].id, 0.8, "impossible jump: you were near \(fmt(prev.coordinate)) just before and after")
+                            flagged.insert(k)
+                        }
+                    }
+                    break
+                }
+                hours += minTravelHours(last.coordinate.distanceKm(to: q.coordinate))
+                run.append(j)
             }
         }
 
@@ -110,9 +136,9 @@ public struct ForeignPhotoScorer: Sendable {
         return nil
     }
 
-    private func speedKmh(_ a: PhotoPoint, _ b: PhotoPoint) -> Double {
-        let hours = max(abs(b.date.timeIntervalSince(a.date)) / 3600, 1.0 / 60)  // floor at 1 minute
-        return a.coordinate.distanceKm(to: b.coordinate) / hours
+    /// The quickest anyone gets between two points this far apart, door to door.
+    public func minTravelHours(_ km: Double) -> Double {
+        min(km / config.groundSpeedKmh, km / config.flightSpeedKmh + config.airportHours)
     }
 
     private func fmt(_ c: Coordinate) -> String { String(format: "%.2f, %.2f", c.latitude, c.longitude) }

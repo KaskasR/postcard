@@ -31,7 +31,7 @@ struct ExploreView: View {
         }
         .sheet(isPresented: $showCustomize) {
             @Bindable var model = model
-            ReelCustomizeView(options: $model.reelOptions, styleRaw: $styleRaw, source: .year)
+            ReelCustomizeView(options: $model.reelOptions, styleRaw: $styleRaw, source: .year, forGlobe: true)
                 .presentationDetents([.medium, .large])
                 .presentationBackgroundInteraction(.enabled(upThrough: .medium))
                 .presentationBackground(Color.pcInk.opacity(0.97))

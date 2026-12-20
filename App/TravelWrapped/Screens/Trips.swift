@@ -48,7 +48,7 @@ struct TripEditorView: View {
                 Group {
                     header
                     if let tl = model.timeline {
-                        let trips = Insights.trips(tl) { model.label($0) }
+                        let trips = Insights.trips(tl, picks: model.pickedPhotos) { model.label($0) }
                         if trips.isEmpty {
                             Text("No trips beyond \(Int(model.homeRadiusKm)) km from home this year. You can shrink your local area in Settings.")
                                 .foregroundStyle(Color.pcSecondary).padding(.top, 20)
@@ -248,7 +248,7 @@ struct TripDetailView: View {
         ZStack {
             PCBackground()
             if let tl = model.timeline, let trip = model.trip(matching: route),
-               let summary = Insights.trips(tl, label: { model.label($0) }).first(where: { $0.id == trip.id }) {
+               let summary = Insights.trips(tl, picks: model.pickedPhotos, label: { model.label($0) }).first(where: { $0.id == trip.id }) {
                 content(tl, trip: trip, summary: summary)
             } else {
                 VStack(spacing: 12) {
@@ -269,7 +269,7 @@ struct TripDetailView: View {
         .fullScreenCover(item: $reel) { ReelPlayerView(source: $0) }
         .sheet(isPresented: $postcard) {
             if let tl = model.timeline, let trip = model.trip(matching: route),
-               let summary = Insights.trips(tl, label: { model.label($0) }).first(where: { $0.id == trip.id }) {
+               let summary = Insights.trips(tl, picks: model.pickedPhotos, label: { model.label($0) }).first(where: { $0.id == trip.id }) {
                 PostcardMakerView(summary: summary)
             }
         }
@@ -328,6 +328,12 @@ struct TripDetailView: View {
                     }
                 }
                 .animation(Motion.select, value: model.revision)
+                ForEach(tl.heldVisits(in: trip)) { v in
+                    HeldStrayCard(visit: v)
+                }
+                if let stay = model.joinableStay(after: trip) {
+                    JoinTripsCard(trip: trip, stay: stay)
+                }
                 Button(role: .destructive) { confirmRemove = true } label: {
                     Label("Not my trip", systemImage: "person.fill.xmark").frame(maxWidth: .infinity)
                 }
@@ -450,10 +456,26 @@ struct StopRow: View {
                 }
                 if let onChoose {
                     Button(action: onChoose) {
-                        Label("Video photo", systemImage: "photo.on.rectangle.angled")
-                            .font(.system(.caption, design: .rounded, weight: .semibold))
+                        HStack(spacing: 10) {
+                            LibraryPhoto(id: hero, size: CGSize(width: 60, height: 60))
+                                .frame(width: 30, height: 30)
+                                .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                                .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).stroke(Color.white.opacity(0.5), lineWidth: 1))
+                                .id(hero)
+                                .transition(.scale.combined(with: .opacity))
+                            Text("Change video photo")
+                                .font(.system(.subheadline, design: .rounded, weight: .bold))
+                            Spacer(minLength: 4)
+                            Image(systemName: "photo.on.rectangle.angled").font(.system(size: 14, weight: .bold))
+                        }
+                        .foregroundStyle(Color.pcInk)
+                        .padding(.leading, 6).padding(.trailing, 14).padding(.vertical, 6)
+                        .background(Capsule().fill(Color.pcLilac))
+                        .fixedSize(horizontal: true, vertical: false)
                     }
-                    .buttonStyle(.plain).foregroundStyle(Color.pcLilac)
+                    .buttonStyle(PressScaleStyle(scale: 0.96))
+                    .animation(Motion.pop, value: hero)
+                    .accessibilityLabel("Change video photo for \(model.label(visit.placeID))")
                 }
             }
             .padding(.bottom, 18)
@@ -478,6 +500,67 @@ private struct HomeReturnRow: View {
             Spacer()
         }
         .padding(.bottom, 8)
+    }
+}
+
+// MARK: - Strays
+
+/// A doubtful photo at home in the middle of this trip (often a friend's, sent while you were
+/// away). It's kept out of the trip until you say whether it's yours.
+private struct HeldStrayCard: View {
+    @Environment(AppModel.self) private var model
+    let visit: Visit
+    var body: some View {
+        let n = visit.photoIDs.count
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 12) {
+                LibraryPhoto(id: visit.photoIDs.first, size: CGSize(width: 110, height: 110))
+                    .frame(width: 56, height: 56)
+                    .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("\(n) photo\(n == 1 ? "" : "s") at home, \(visit.start.formatted(.dateTime.month(.abbreviated).day()))")
+                        .font(.system(.subheadline, design: .rounded, weight: .bold))
+                    Text("Taken while you were away, so it's left out of this trip. Yours?")
+                        .font(.caption).foregroundStyle(Color.pcSecondary)
+                }
+            }
+            HStack(spacing: 10) {
+                Button { withAnimation(Motion.select) { model.reject(visit) } } label: { Text("Not me").frame(maxWidth: .infinity) }
+                    .buttonStyle(PCSecondaryButtonStyle())
+                Button { withAnimation(Motion.select) { model.confirm(visit) } } label: { Text("I was home").frame(maxWidth: .infinity) }
+                    .buttonStyle(PCSecondaryButtonStyle())
+            }
+        }
+        .padding(14).pcCard(radius: 22)
+    }
+}
+
+/// This trip and the next are split by a short stay at home with only a few photos: maybe
+/// they were one trip. Joining puts those photos in Removed (Undo splits them again).
+private struct JoinTripsCard: View {
+    @Environment(AppModel.self) private var model
+    let trip: Trip
+    let stay: Visit
+    var body: some View {
+        let n = stay.photoIDs.count
+        HStack(spacing: 12) {
+            Image(systemName: "link").font(.system(size: 15, weight: .bold)).foregroundStyle(Color.pcInk)
+                .frame(width: 36, height: 36).background(Circle().fill(Color.pcLime))
+            VStack(alignment: .leading, spacing: 2) {
+                Text("One trip with the next?").font(.system(.subheadline, design: .rounded, weight: .bold))
+                Text("Only \(n) photo\(n == 1 ? "" : "s") at home split them, on \(stay.start.formatted(.dateTime.month(.abbreviated).day())).")
+                    .font(.caption).foregroundStyle(Color.pcSecondary)
+            }
+            Spacer(minLength: 4)
+            Button("Join") { withAnimation(Motion.select) { model.joinWithNextTrip(trip) } }
+                .font(.system(.subheadline, design: .rounded, weight: .heavy))
+                .foregroundStyle(Color.pcInk)
+                .padding(.horizontal, 16).padding(.vertical, 8)
+                .background(Capsule().fill(Color.pcLime))
+                .buttonStyle(PressScaleStyle())
+                .accessibilityHint("Takes the photos at home in between out, so both trips become one")
+        }
+        .padding(14).pcCard(radius: 22)
     }
 }
 

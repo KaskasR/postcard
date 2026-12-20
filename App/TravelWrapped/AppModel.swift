@@ -25,7 +25,12 @@ final class AppModel {
     var showReview = false
     var showReel = false
 
-    private(set) var timeline: TravelTimeline? { didSet { revision += 1 } }
+    private(set) var timeline: TravelTimeline? {
+        didSet { revision += 1; sharedLabels = timeline.map(Self.sharedLabels) ?? [] }
+    }
+    /// Labels two or more places would share ("Hawaii" for Honolulu and Kula): those
+    /// places go by their city name instead, so no two pins or stops read the same.
+    private var sharedLabels: Set<String> = []
     private(set) var routes: [Int: [Coordinate]] = [:] { didSet { revision += 1 } }
     /// Bumped whenever the trips or routes change (the video rebuilds itself).
     private(set) var revision = 0
@@ -43,6 +48,9 @@ final class AppModel {
     private(set) var removed: [RemovedItem] = []
     /// The user's own choice of transport per leg (keyed by `Leg.key`).
     private(set) var transportOverrides: [String: Transport] = [:]
+    /// Transport the app worked out itself: a "drive" with no road (an island hop) becomes a
+    /// flight, or a boat for a short crossing. Never saved; the user's own choice wins.
+    private var autoTransport: [String: Transport] = [:]
     /// Photos the user picked to show when the video arrives at a stop.
     private(set) var pickedPhotos: Set<String> = []
     /// The latest removal, for the Undo toast.
@@ -76,6 +84,9 @@ final class AppModel {
             removed = saved.removed ?? []
             transportOverrides = (saved.transport ?? [:]).compactMapValues(Transport.init(rawValue:))
             pickedPhotos = saved.picked ?? []
+            editsByYear = Self.loadEdits()
+            // Saves from before edits were kept per year: this year's edits are the ones above.
+            if editsByYear[year] == nil { editsByYear[year] = currentEdits }
             phase = .ready
             Task { await reanalyze() }
         }
@@ -96,13 +107,14 @@ final class AppModel {
     var story: Story? { story(options: ReelOptions.current) }
 
     func story(options: ReelOptions) -> Story? {
-        timeline.map { Story(timeline: $0, title: "\(String(year)) in travel", routes: routes, options: options, picks: pickedPhotos) }
+        timeline.map { Story(timeline: $0, title: "\(String(year)) in travel", routes: routes, options: options, picks: pickedPhotos,
+                              label: { self.label($0) }) }
     }
 
     func tripStory(_ trip: Trip, options: ReelOptions = .current) -> Story? {
         guard let tl = timeline else { return nil }
         let main = trip.visitIDs.compactMap { tl.visit($0) }.filter { $0.placeID != tl.homePlaceID }
-        var name = main.first.map { tl.label(for: $0.placeID, homeCountryCode: tl.homeCountryCode) } ?? "Trip"
+        var name = main.first.map { label($0.placeID) } ?? "Trip"
         // Several cities in one foreign country: "Japan" says it better than the first city.
         let places = Set(main.map(\.placeID)).compactMap { place($0)?.name }
         let countries = Set(places.compactMap(\.countryCode))
@@ -110,11 +122,12 @@ final class AppModel {
            let country = places.first?.country {
             name = country
         } else if Set(main.map(\.placeID)).count > 1,
-                  let summary = Insights.trips(tl, label: { label($0) }).first(where: { $0.trip.id == trip.id }) {
+                  let summary = Insights.trips(tl, picks: pickedPhotos, label: { label($0) }).first(where: { $0.trip.id == trip.id }) {
             // Several countries: the same "London · Paris · Rome" title as the trips list.
             name = summary.title
         }
-        return Story(timeline: tl, title: name, legIDs: Set(trip.legIDs), routes: routes, options: options, picks: pickedPhotos)
+        return Story(timeline: tl, title: name, legIDs: Set(trip.legIDs), routes: routes, options: options, picks: pickedPhotos,
+                     label: { self.label($0) })
     }
 
     /// The trip that was happening on `date` (trip ids change when trips are edited).
@@ -131,7 +144,18 @@ final class AppModel {
 
     func label(_ placeID: Int) -> String {
         guard let tl = timeline else { return "" }
-        return tl.label(for: placeID, homeCountryCode: tl.homeCountryCode)
+        let l = tl.label(for: placeID, homeCountryCode: tl.homeCountryCode)
+        if sharedLabels.contains(l), let city = place(placeID)?.name?.city { return city }
+        return l
+    }
+
+    private static func sharedLabels(_ tl: TravelTimeline) -> Set<String> {
+        var seen = Set<String>(), shared = Set<String>()
+        for id in tl.usedPlaceIDs {
+            let l = tl.label(for: id, homeCountryCode: tl.homeCountryCode)
+            if !seen.insert(l).inserted { shared.insert(l) }
+        }
+        return shared
     }
 
     func place(_ id: Int) -> Place? { timeline.flatMap { id < $0.places.count ? $0.places[id] : nil } }
@@ -161,7 +185,8 @@ final class AppModel {
         phase = .scanning("Checking which photos are yours…", 0.4)
         await scanner.enrich(&pts, ids: Self.enrichmentIDs(points: pts, timeline: first))
         points = pts
-        clearEdits()
+        // Each year keeps its own edits: coming back to a year brings them all back.
+        loadEdits(for: year)
 
         phase = .scanning("Naming places…", 0.6)
         await reanalyze()
@@ -175,7 +200,7 @@ final class AppModel {
     func loadDemo() async {
         isDemo = true
         year = 2026
-        points = DemoData.points(year: year)
+        points = DemoData.points(year: year, strays: ProcessInfo.processInfo.arguments.contains("-demoStrays"))
         clearEdits()
         await reanalyze()
         phase = .ready
@@ -184,7 +209,37 @@ final class AppModel {
 
     private func clearEdits() {
         legacyRejected = []; confirmedPhotos = []; removed = []; transportOverrides = [:]; pickedPhotos = []
+        autoTransport = [:]
         lastRemoved = nil
+    }
+
+    // MARK: Edits per year
+
+    /// Everything the user changed about one year: removed trips and stops, confirmed
+    /// photos, transport choices and the photos picked for the video.
+    struct YearEdits: Codable, Equatable {
+        var rejected: Set<String> = []
+        var confirmed: Set<String> = []
+        var removed: [RemovedItem] = []
+        var transport: [String: String] = [:]
+        var picked: Set<String> = []
+    }
+
+    /// Edits for every year the user has worked on (the current year's live copy is in the
+    /// properties above, and is written back here on every save).
+    private var editsByYear: [Int: YearEdits] = [:]
+
+    private var currentEdits: YearEdits {
+        YearEdits(rejected: legacyRejected, confirmed: confirmedPhotos, removed: removed,
+                  transport: transportOverrides.mapValues(\.rawValue), picked: pickedPhotos)
+    }
+
+    private func loadEdits(for year: Int) {
+        clearEdits()
+        guard let e = editsByYear[year] else { return }
+        legacyRejected = e.rejected; confirmedPhotos = e.confirmed; removed = e.removed
+        transportOverrides = e.transport.compactMapValues(Transport.init(rawValue:))
+        pickedPhotos = e.picked
     }
 
     func confirm(_ visit: Visit) {
@@ -196,14 +251,27 @@ final class AppModel {
     /// "Not me" on a doubtful stop: it goes to the bin, so it can be restored.
     func reject(_ visit: Visit) {
         remove(kind: .stop, title: label(visit.placeID), flag: place(visit.placeID)?.name?.flag,
-               start: visit.start, end: visit.end, photoIDs: visit.photoIDs)
+               start: visit.start, end: visit.end, photoIDs: visit.photoIDs, wasDoubtful: visit.needsReview)
+    }
+
+    /// Two trips split by a short stay at home (a friend's photos, or a stray of your own):
+    /// those home photos go to the bin, so the trips join into one. Undo splits them again.
+    func joinWithNextTrip(_ trip: Trip) {
+        guard let stay = timeline?.homeStay(after: trip) else { return }
+        reject(stay)
+    }
+
+    /// The home stay that splits `trip` from the next one, if it's short and has only a few
+    /// photos (more than that and it was a real visit home).
+    func joinableStay(after trip: Trip) -> Visit? {
+        timeline?.homeStay(after: trip).flatMap { $0.photoIDs.count <= 5 ? $0 : nil }
     }
 
     /// "Not my trip": every photo of the trip's away stops goes to the bin.
     func removeTrip(_ trip: Trip) {
         guard let tl = timeline else { return }
         let away = tl.visits(in: trip).filter { $0.placeID != tl.homePlaceID }
-        let summary = Insights.trips(tl) { label($0) }.first { $0.trip.id == trip.id }
+        let summary = Insights.trips(tl, picks: pickedPhotos) { label($0) }.first { $0.trip.id == trip.id }
         let ids = tl.photoIDsToRemove(trip: trip, points: points, homeRadiusKm: homeRadiusKm)
         remove(kind: .trip, title: summary?.title ?? away.first.map { label($0.placeID) } ?? "Trip",
                flag: summary?.flags.first, start: trip.start, end: trip.end, photoIDs: ids)
@@ -212,10 +280,11 @@ final class AppModel {
     /// Takes one stop out of a trip.
     func removeStop(_ visit: Visit) { reject(visit) }
 
-    private func remove(kind: RemovedItem.Kind, title: String, flag: String?, start: Date, end: Date, photoIDs: [String]) {
+    private func remove(kind: RemovedItem.Kind, title: String, flag: String?, start: Date, end: Date, photoIDs: [String],
+                        wasDoubtful: Bool = false) {
         guard !photoIDs.isEmpty else { return }
         let item = RemovedItem(id: UUID(), kind: kind, title: title, flag: flag, start: start, end: end,
-                               photoIDs: photoIDs, removedAt: Date())
+                               photoIDs: photoIDs, removedAt: Date(), wasDoubtful: wasDoubtful ? true : nil)
         removed.insert(item, at: 0)
         lastRemoved = item
         save()
@@ -224,8 +293,10 @@ final class AppModel {
 
     func restore(_ item: RemovedItem) {
         removed.removeAll { $0.id == item.id }
-        // Photos you bring back are yours: don't ask about them again.
-        confirmedPhotos.formUnion(item.photoIDs)
+        // Photos you bring back are yours: don't ask about them again. Undoing a "Not me" on a
+        // doubtful stop instead puts it back exactly as it was: still waiting for an answer
+        // (so a held stray doesn't suddenly split its trip).
+        if item.wasDoubtful != true { confirmedPhotos.formUnion(item.photoIDs) }
         if lastRemoved?.id == item.id { lastRemoved = nil }
         save()
         Task { await reanalyze() }
@@ -259,7 +330,8 @@ final class AppModel {
         analysisGeneration += 1
         let generation = analysisGeneration
         let engine = isDemo ? TripEngine(config: self.engine.config, calendar: DemoData.utc) : self.engine
-        let pts = points, rejected = self.rejectedPhotos, confirmed = self.confirmedPhotos, overrides = transportOverrides
+        let pts = points, rejected = self.rejectedPhotos, confirmed = self.confirmedPhotos
+        let overrides = autoTransport.merging(transportOverrides) { _, user in user }
         var tl = await Task.detached {
             engine.analyze(pts, rejectedPhotoIDs: rejected, confirmedPhotoIDs: confirmed, transportOverrides: overrides)
         }.value
@@ -283,13 +355,27 @@ final class AppModel {
         tl.applyNames(names)
         timeline = tl
         let r = await Self.loadRoutes(for: tl)
-        if generation == analysisGeneration { routes = r }
+        guard generation == analysisGeneration else { return }
+        routes = r
+        // Drives Apple Maps can't route because there's no road: fly (or sail) them instead.
+        var auto = autoTransport
+        for leg in tl.legs where leg.transport == .drive && !leg.key.isEmpty && transportOverrides[leg.key] == nil {
+            if await RouteService.shared.hasNoRoad(from: leg.from, to: leg.to) {
+                auto[leg.key] = leg.distanceKm >= 120 ? .flight : .boat
+            }
+        }
+        if auto != autoTransport, generation == analysisGeneration {
+            autoTransport = auto
+            await reanalyze()
+        }
     }
 
     func reset() {
         timeline = nil; points = []; routes = [:]; isDemo = false
         clearEdits()
+        editsByYear = [:]
         try? FileManager.default.removeItem(at: Self.saveURL)
+        try? FileManager.default.removeItem(at: Self.editsURL)
         phase = .onboarding
     }
 
@@ -333,14 +419,24 @@ final class AppModel {
         var picked: Set<String>?
     }
 
-    private static var saveURL: URL {
+    private static var saveURL: URL { supportURL("scan.v1.json") }
+    private static var editsURL: URL { supportURL("edits.v1.json") }
+
+    private static func supportURL(_ name: String) -> URL {
         let dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        return dir.appendingPathComponent("scan.v1.json")
+        return dir.appendingPathComponent(name)
+    }
+
+    private static func loadEdits() -> [Int: YearEdits] {
+        guard let data = try? Data(contentsOf: editsURL) else { return [:] }
+        return (try? JSONDecoder().decode([Int: YearEdits].self, from: data)) ?? [:]
     }
 
     private func save() {
         guard !isDemo else { return }
+        editsByYear[year] = currentEdits
+        if let data = try? JSONEncoder().encode(editsByYear) { try? data.write(to: Self.editsURL, options: .atomic) }
         let saved = Saved(year: year, points: points, rejected: legacyRejected, confirmed: confirmedPhotos,
                           removed: removed, transport: transportOverrides.mapValues(\.rawValue), picked: pickedPhotos)
         if let data = try? JSONEncoder().encode(saved) { try? data.write(to: Self.saveURL, options: .atomic) }
@@ -363,6 +459,8 @@ struct RemovedItem: Codable, Identifiable, Hashable, Sendable {
     var end: Date
     var photoIDs: [String]
     var removedAt: Date
+    /// Removed with "Not me" while still marked doubtful (restoring it asks again).
+    var wasDoubtful: Bool? = nil
 }
 
 /// What a video shows: the whole year, or the trip that was happening on a date.

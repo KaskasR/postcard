@@ -11,11 +11,15 @@ actor RouteService {
 
     private var cache: [String: [Coordinate]] = [:]
     private var misses: Set<String> = []
-    private let fileURL: URL = {
+    /// Trips Apple Maps says no car can make (across the sea, like Honolulu → Maui).
+    private var noRoad: Set<String> = []
+    private static func url(_ name: String) -> URL {
         let dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        return dir.appendingPathComponent("routes.v1.json")
-    }()
+        return dir.appendingPathComponent(name)
+    }
+    private let fileURL = RouteService.url("routes.v1.json")
+    private let noRoadURL = RouteService.url("noroad.v1.json")
 
     private struct Stored: Codable { var lat: [Double]; var lon: [Double] }
 
@@ -24,7 +28,13 @@ actor RouteService {
            let stored = try? JSONDecoder().decode([String: Stored].self, from: data) {
             cache = stored.mapValues { s in zip(s.lat, s.lon).map { Coordinate($0, $1) } }
         }
+        if let data = try? Data(contentsOf: noRoadURL), let keys = try? JSONDecoder().decode(Set<String>.self, from: data) {
+            noRoad = keys
+        }
     }
+
+    /// True when Apple Maps found no road between the two places (not just offline).
+    func hasNoRoad(from a: Coordinate, to b: Coordinate) -> Bool { noRoad.contains(Self.key(a, b)) }
 
     static func key(_ a: Coordinate, _ b: Coordinate) -> String {
         String(format: "%.3f,%.3f>%.3f,%.3f", a.latitude, a.longitude, b.latitude, b.longitude)
@@ -36,7 +46,7 @@ actor RouteService {
     func route(from a: Coordinate, to b: Coordinate) async -> [Coordinate]? {
         let key = Self.key(a, b)
         if let hit = cache[key] { return hit }
-        if misses.contains(key) { return nil }
+        if misses.contains(key) || noRoad.contains(key) { return nil }
         // Directions only make sense on land and within driving range.
         guard a.distanceKm(to: b) < 3_000 else { misses.insert(key); return nil }
 
@@ -58,8 +68,23 @@ actor RouteService {
             return simplified
         } catch {
             misses.insert(key)
+            // "Directions not available" means there's no way to drive it (an island hop);
+            // a timeout or no signal says nothing, so only this is remembered.
+            if Self.isNoRoad(error) {
+                noRoad.insert(key)
+                if let data = try? JSONEncoder().encode(noRoad) { try? data.write(to: noRoadURL, options: .atomic) }
+            }
             return nil
         }
+    }
+
+    /// Apple reports "no road" as directionsNotFound, or (as seen for Honolulu → Maui) as a
+    /// server error whose details say NOT_REACHABLE (GEO error -7).
+    static func isNoRoad(_ error: Error) -> Bool {
+        if let e = error as? MKError, e.code == .directionsNotFound { return true }
+        let info = (error as NSError).userInfo
+        if info["MKErrorGEOError"] as? Int == -7 { return true }
+        return String(describing: info["MKErrorDirectionsErrorInfoKey"] ?? "").contains("NOT_REACHABLE")
     }
 
     private func save() {

@@ -8,6 +8,8 @@ struct ReelCustomizeView: View {
     @Binding var options: ReelOptions
     @Binding var styleRaw: String
     let source: ReelSource
+    /// The Globe tab only shows what the globe uses: map, colours and flight arcs.
+    var forGlobe = false
     @Environment(\.dismiss) private var dismiss
     @Environment(AppModel.self) private var model
 
@@ -15,13 +17,15 @@ struct ReelCustomizeView: View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 22) {
-                    section("Speed") {
-                        Picker("Speed", selection: $options.pace) {
-                            ForEach(ReelOptions.Pace.allCases) { Text($0.title).tag($0) }
+                    if !forGlobe {
+                        section("Speed") {
+                            Picker("Speed", selection: $options.pace) {
+                                ForEach(ReelOptions.Pace.allCases) { Text($0.title).tag($0) }
+                            }
+                            .pickerStyle(.segmented)
+                            Text(paceNote).font(.caption).foregroundStyle(Color.pcSecondary)
+                                .contentTransition(.opacity)
                         }
-                        .pickerStyle(.segmented)
-                        Text(paceNote).font(.caption).foregroundStyle(Color.pcSecondary)
-                            .contentTransition(.opacity)
                     }
 
                     section("Map") {
@@ -52,48 +56,61 @@ struct ReelCustomizeView: View {
                         .padding(.horizontal, -20)
                     }
 
-                    section("Vehicles") {
-                        LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)], spacing: 10) {
-                            ForEach(VehicleSet.allCases) { v in
-                                VehicleCard(set: v, palette: options.palette, selected: v == options.vehicles) {
-                                    withAnimation(Motion.select) { options.vehicles = v }
+                    if forGlobe {
+                        section("Lines") {
+                            toggle("Separate flight arcs", "Each repeat flight and the way back get their own arc. Repeat drives brighten the same road.", "point.topleft.down.to.point.bottomright.curvepath.fill", $options.separateTrails)
+                                .pcCard(radius: 22)
+                        }
+                    } else {
+                        section("Vehicles") {
+                            LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)], spacing: 10) {
+                                ForEach(VehicleSet.allCases) { v in
+                                    VehicleCard(set: v, palette: options.palette, selected: v == options.vehicles) {
+                                        withAnimation(Motion.select) { options.vehicles = v }
+                                    }
                                 }
                             }
                         }
-                    }
-
-                    section("Extras") {
-                        VStack(spacing: 0) {
-                            toggle("Photo at each stop", "A polaroid pops up when you arrive", "photo.fill", $options.showPhotos)
-                            divider
-                            toggle("Date ticker", "A little flip calendar that runs with the trip", "calendar", $options.showDate)
-                            divider
-                            toggle("Separate trails", "Every journey gets its own line, on the globe and in videos", "point.topleft.down.to.point.bottomright.curvepath.fill", $options.separateTrails)
-                            divider
-                            toggle("New country glow", "Borders light up the first time you enter a country", "sparkles", $options.countryGlow)
-                        }
-                        .pcCard(radius: 22)
-                        if options.showPhotos {
-                            Text("To choose which photo shows at a stop, open the trip in Edit trips and tap Video photo.")
-                                .font(.caption).foregroundStyle(Color.pcSecondary)
-                                .transition(.opacity)
+    
+                        section("Extras") {
+                            VStack(spacing: 0) {
+                                toggle("Photo at each stop", "A polaroid pops up when you arrive", "photo.fill", $options.showPhotos)
+                                divider
+                                toggle("Date ticker", "A little flip calendar that runs with the trip", "calendar", $options.showDate)
+                                divider
+                                toggle("Separate flight arcs", "Each repeat flight gets its own arc. Repeat drives brighten the same road.", "point.topleft.down.to.point.bottomright.curvepath.fill", $options.separateTrails)
+                                divider
+                                toggle("New country glow", "Borders light up the first time you enter a country", "sparkles", $options.countryGlow)
+                            }
+                            .pcCard(radius: 22)
+                            if options.showPhotos {
+                                Text("To choose which photo shows at a stop, open the trip in Edit trips and tap Video photo.")
+                                    .font(.caption).foregroundStyle(Color.pcSecondary)
+                                    .transition(.opacity)
+                            }
                         }
                     }
 
                     Button {
                         withAnimation(Motion.select) {
-                            options = ReelOptions()
+                            if forGlobe {
+                                // Only what this sheet shows; the video's speed and extras stay.
+                                options.palette = ReelOptions().palette
+                                options.separateTrails = ReelOptions().separateTrails
+                            } else {
+                                options = ReelOptions()
+                            }
                             styleRaw = GlobeStyle.satellite.rawValue
                         }
                     } label: { Label("Reset to default", systemImage: "arrow.counterclockwise") }
                         .buttonStyle(PCSecondaryButtonStyle())
                         .frame(maxWidth: .infinity)
-                        .disabled(options == ReelOptions() && styleRaw == GlobeStyle.satellite.rawValue)
+                        .disabled(isDefault)
                 }
                 .padding(20)
             }
             .scrollIndicators(.hidden)
-            .navigationTitle("Customise")
+            .navigationTitle(forGlobe ? "Globe look" : "Customise")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .topBarTrailing) { Button("Done") { dismiss() }.bold() } }
             .sensoryFeedback(.selection, trigger: options)
@@ -101,6 +118,12 @@ struct ReelCustomizeView: View {
         }
         .tint(.pcLilac)
         .preferredColorScheme(.dark)
+    }
+
+    private var isDefault: Bool {
+        let d = ReelOptions()
+        let same = forGlobe ? (options.palette == d.palette && options.separateTrails == d.separateTrails) : options == d
+        return same && styleRaw == GlobeStyle.satellite.rawValue
     }
 
     private var paceNote: String {

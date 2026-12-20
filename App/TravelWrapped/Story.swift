@@ -25,7 +25,8 @@ struct Story {
         let heroPhotoID: String?
         let departure: Date
         let arrival: Date
-        /// How many earlier legs ran between the same two places (either way): 0 for the first.
+        /// How many earlier legs of the same transport ran between the same two places
+        /// (either way): 0 for the first.
         let trailIndex: Int
         /// First time the video enters this (foreign) country: its border lights up.
         let entersNewCountry: Bool
@@ -54,8 +55,9 @@ struct Story {
     ///   - legIDs: only these legs (a single trip's reel); nil = the whole year.
     ///   - routes: road polylines by leg id.
     ///   - picks: photos the user chose to show at stops.
+    ///   - label: place names as the app shows them (defaults to the timeline's own labels).
     init(timeline: TravelTimeline, title: String, legIDs: Set<Int>? = nil, routes: [Int: [Coordinate]] = [:],
-         options: ReelOptions = ReelOptions(), picks: Set<String> = []) {
+         options: ReelOptions = ReelOptions(), picks: Set<String> = [], label: ((Int) -> String)? = nil) {
         self.title = title
         self.stats = timeline.stats
         self.options = options
@@ -76,6 +78,9 @@ struct Story {
         var t = intro
         var out: [StoryLeg] = []
         var pairCounts: [String: Int] = [:]
+        /// The first road taken between two places (per transport): repeats reuse it, so the
+        /// way back lies exactly on the way out and the line brightens rather than doubling.
+        var firstRoutes: [String: (fromPlace: Int, route: [Coordinate])] = [:]
         var seenCountries: Set<String> = home.map { [$0] } ?? []
         func name(_ id: Int) -> PlaceName? { timeline.places.indices.contains(id) ? timeline.places[id].name : nil }
         for leg in timeline.legs where legIDs?.contains(leg.id) ?? true {
@@ -89,21 +94,29 @@ struct Story {
             let photoHold = options.showPhotos && hero != nil
             let hold = toHome ? max(0.35 / speed, 0.25) : max((photoHold ? 1.45 : 0.9) / speed, photoHold ? 0.75 : 0.4)
             let toName = name(b.placeID)
-            let pair = [a.placeID, b.placeID].sorted().map(String.init).joined(separator: "-")
+            let pair = leg.transport.rawValue + ":" + [a.placeID, b.placeID].sorted().map(String.init).joined(separator: "-")
             let trailIndex = pairCounts[pair, default: 0]
             pairCounts[pair] = trailIndex + 1
+            var route = (leg.transport == .drive || leg.transport == .train) ? routes[leg.id] : nil
+            if let r = route {
+                if let first = firstRoutes[pair] {
+                    route = first.fromPlace == a.placeID ? first.route : first.route.reversed()
+                } else {
+                    firstRoutes[pair] = (a.placeID, r)
+                }
+            }
             var entersNew = false
             if let cc = toName?.countryCode, !seenCountries.contains(cc) {
                 seenCountries.insert(cc); entersNew = true
             }
             out.append(StoryLeg(
                 id: leg.id, from: leg.from, to: leg.to,
-                fromLabel: timeline.label(for: a.placeID, homeCountryCode: home),
-                toLabel: timeline.label(for: b.placeID, homeCountryCode: home),
+                fromLabel: label?(a.placeID) ?? timeline.label(for: a.placeID, homeCountryCode: home),
+                toLabel: label?(b.placeID) ?? timeline.label(for: b.placeID, homeCountryCode: home),
                 fromFlag: name(a.placeID)?.flag ?? "",
                 toCountry: toName?.country ?? "", toCountryCode: toName?.countryCode, toFlag: toName?.flag ?? "",
                 transport: leg.transport, distanceKm: leg.distanceKm,
-                route: (leg.transport == .drive || leg.transport == .train) ? routes[leg.id] : nil,
+                route: route,
                 fromPlaceID: a.placeID, toPlaceID: b.placeID, toIsHome: toHome, heroPhotoID: hero,
                 departure: leg.departure, arrival: leg.arrival,
                 trailIndex: trailIndex, entersNewCountry: entersNew,

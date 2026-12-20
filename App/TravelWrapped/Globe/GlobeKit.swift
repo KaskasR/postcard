@@ -387,6 +387,16 @@ enum Tube {
     _geometry.position.xyz += _geometry.normal * lineWidth;
     """
 
+    /// Same, plus a lift off the ground of `liftScale` line widths, so a repeat trip drawn
+    /// over the same road always sits on top of the earlier line (no z-fighting at any zoom).
+    static let liftedWidthModifier = """
+    #pragma arguments
+    float lineWidth;
+    float liftScale;
+    #pragma body
+    _geometry.position.xyz += _geometry.normal * lineWidth + normalize(_geometry.position.xyz) * (lineWidth * liftScale);
+    """
+
     /// A tube with a third source: texture coordinate u = `progress[i]` per point, used by the
     /// border trace shader to light the line up progressively.
     static func geometry(_ points: [simd_float3], progress: [Float], sides: Int = 6) -> SCNGeometry? {
@@ -402,11 +412,17 @@ enum Tube {
         return SCNGeometry(sources: base.sources(for: .vertex) + base.sources(for: .normal) + [ts], elements: base.elements)
     }
 
-    static func coreMaterial(width: Float = 0.002) -> SCNMaterial {
+    /// `level` > 0: a repeat over the same path, lifted just above the earlier lines.
+    static func coreMaterial(width: Float = 0.002, level: Int = 0) -> SCNMaterial {
         let m = SCNMaterial()
         m.lightingModel = .constant
         m.diffuse.contents = UIColor.white
-        m.shaderModifiers = [.geometry: widthModifier]
+        if level > 0 {
+            m.shaderModifiers = [.geometry: liftedWidthModifier]
+            m.setValue(NSNumber(value: Float(level) * 1.2), forKey: "liftScale")
+        } else {
+            m.shaderModifiers = [.geometry: widthModifier]
+        }
         m.setValue(NSNumber(value: width), forKey: "lineWidth")
         return m
     }

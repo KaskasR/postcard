@@ -23,6 +23,12 @@ final class ExploreGlobe: NSObject, SCNSceneRendererDelegate {
     private(set) var pins: [Pin] = []
     private var pinNodes: [Int: SCNNode] = [:]
     private var labelNodes: [Int: SCNNode] = [:]
+    /// Label width / height, to know how much screen each one takes.
+    private var labelAspect: [Int: Float] = [:]
+    /// Whether each label is showing (it fades towards this).
+    private var labelShown: [Int: Bool] = [:]
+    /// Label height on the globe (globe units, at scale 1).
+    static let labelHeight: Float = 0.03
     private var selected: Int?
     private let coreMaterial = Tube.coreMaterial()
     private let glowMaterial = Tube.glowMaterial()
@@ -52,32 +58,48 @@ final class ExploreGlobe: NSObject, SCNSceneRendererDelegate {
         cameraNode.camera?.fieldOfView = 44
         scene.rootNode.addChildNode(cameraNode)
 
-        // Routes. With separate trails on (as in the video), every journey gets its own line:
-        // repeat flights and the way back bow out to their own side, drives run in lanes.
-        var pairCounts: [String: Int] = [:]
+        // Routes. Flights (with separate arcs on, as in the video) get an arc per journey:
+        // repeats and the way back bow out to their own side. Ground trips never split: one
+        // line per road, a little brighter for every time you took it.
+        struct Line { var leg: Leg; var fromPlace: Int; var count: Int }
+        var lines: [String: Line] = [:], order: [String] = []
+        var flightIndex: [String: Int] = [:]
         for leg in timeline.legs {
             let a = timeline.visit(leg.fromVisitID)?.placeID ?? -1, b = timeline.visit(leg.toVisitID)?.placeID ?? -2
-            let pair = [a, b].sorted().map(String.init).joined(separator: "-")
-            let index = pairCounts[pair, default: 0]
-            pairCounts[pair] = index + 1
-            if !options.separateTrails && index > 0 { continue }   // one line per route is enough
-            let trails = options.separateTrails
+            let pair = leg.transport.rawValue + ":" + [a, b].sorted().map(String.init).joined(separator: "-")
+            if leg.transport == .flight && options.separateTrails {
+                let index = flightIndex[pair, default: 0]
+                flightIndex[pair] = index + 1
+                let key = pair + "#\(index)"
+                lines[key] = Line(leg: leg, fromPlace: a, count: 1); order.append(key)
+            } else if lines[pair] != nil {
+                lines[pair]!.count += 1
+            } else {
+                lines[pair] = Line(leg: leg, fromPlace: a, count: 1); order.append(pair)
+            }
+        }
+        for key in order {
+            guard let line = lines[key] else { continue }
+            let leg = line.leg
             let path: GlobePath
             if leg.transport == .flight {
+                let index = Int(key.split(separator: "#").last ?? "") ?? 0
                 path = GlobePath.flight(from: leg.from, to: leg.to, km: leg.distanceKm,
-                                        bow: trails ? 0.045 + 0.04 * Float(index) : 0)
+                                        bow: options.separateTrails ? 0.045 + 0.04 * Float(index) : 0)
             } else {
-                let base = min(max(2.1 * Float(leg.distanceKm) / 6371, 0.016), 1.2)
-                let lane = 2.4 * GlobeAnimator.lineWidth(altitude: base)
-                path = GlobePath.ground(from: leg.from, to: leg.to, route: routes[leg.id],
-                                        offset: trails ? lane * (0.6 + Float(index)) : 0, hop: leg.transport == .boat)
+                path = GlobePath.ground(from: leg.from, to: leg.to, route: routes[leg.id], hop: leg.transport == .boat)
             }
-            let (c0, c1) = options.palette.colors(for: leg.transport)
+            let level = min(line.count - 1, 3)
+            let (c0, c1) = options.palette.colors(for: leg.transport, repeat: level)
             let core = SCNNode(geometry: Tube.geometry(path.points, radius: 0, sides: 6, startColor: c0, endColor: c1))
             core.geometry?.firstMaterial = coreMaterial
-            let glow = SCNNode(geometry: Tube.geometry(path.points, radius: 0, sides: 8, startColor: c0, endColor: c1))
-            glow.geometry?.firstMaterial = glowMaterial
-            scene.rootNode.addChildNode(glow); scene.rootNode.addChildNode(core)
+            scene.rootNode.addChildNode(core)
+            // The glow adds up, so a well-worn road shines a touch more.
+            for _ in 0...level {
+                let glow = SCNNode(geometry: Tube.geometry(path.points, radius: 0, sides: 8, startColor: c0, endColor: c1))
+                glow.geometry?.firstMaterial = glowMaterial
+                scene.rootNode.addChildNode(glow)
+            }
         }
 
         // Pins.
@@ -96,8 +118,10 @@ final class ExploreGlobe: NSObject, SCNSceneRendererDelegate {
             pinNodes[id] = node
 
             let flag = place.name?.flag ?? ""
-            let labelNode = Self.labelNode(text: flag.isEmpty ? pin.label : "\(flag) \(pin.label)", home: pin.isHome)
+            let (labelNode, aspect) = Self.labelNode(text: flag.isEmpty ? pin.label : "\(flag) \(pin.label)", home: pin.isHome)
             labelNode.name = "pin-\(id)"
+            labelNode.opacity = 0
+            labelAspect[id] = aspect
             labelNode.simdPosition = n * 1.012
             scene.rootNode.addChildNode(labelNode)
             labelNodes[id] = labelNode
@@ -133,7 +157,7 @@ final class ExploreGlobe: NSObject, SCNSceneRendererDelegate {
         return root
     }
 
-    private static func labelNode(text: String, home: Bool) -> SCNNode {
+    private static func labelNode(text: String, home: Bool) -> (SCNNode, Float) {
         let font = UIFont.systemFont(ofSize: 34, weight: .bold).rounded
         let attrs: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: UIColor.white]
         let textSize = (text as NSString).size(withAttributes: attrs)
@@ -148,18 +172,22 @@ final class ExploreGlobe: NSObject, SCNSceneRendererDelegate {
             (text as NSString).draw(at: CGPoint(x: 22, y: 11), withAttributes: attrs)
         }
         let aspect = size.width / size.height
-        let plane = SCNPlane(width: 0.02 * aspect, height: 0.02)
+        let h = CGFloat(labelHeight)
+        let plane = SCNPlane(width: h * aspect, height: h)
         let m = SCNMaterial(); m.lightingModel = .constant; m.diffuse.contents = img
         m.isDoubleSided = true
         plane.firstMaterial = m
         let node = SCNNode(geometry: plane)
         let holder = SCNNode()
-        node.simdPosition = simd_float3(0, 0.026, 0)   // above the pin, in screen space (billboard)
+        node.simdPosition = simd_float3(0, labelLift, 0)   // above the pin, in screen space (billboard)
         holder.addChildNode(node)
         holder.constraints = [SCNBillboardConstraint()]
         holder.renderingOrder = 20
-        return holder
+        return (holder, Float(aspect))
     }
+
+    /// How far above its pin a label's centre sits (screen-up, at scale 1).
+    private static let labelLift: Float = labelHeight / 2 + 0.009
 
     // MARK: Gestures (called from the main thread)
 
@@ -216,12 +244,15 @@ final class ExploreGlobe: NSObject, SCNSceneRendererDelegate {
     func pinID(at point: CGPoint, in view: SCNView) -> Int? {
         var best: (Int, CGFloat)?
         let camPos = cameraNode.simdPosition
+        lock.lock(); let labelShown = self.labelShown; lock.unlock()
         for pin in pins {
             guard let node = pinNodes[pin.placeID] else { continue }
             let p = node.simdPosition
             // Skip pins on the far side of the planet.
             if simd_dot(simd_normalize(p), simd_normalize(camPos - p)) < 0 { continue }
-            for target in [p * 1.024, labelNodes[pin.placeID]!.simdPosition] {
+            var targets = [p * 1.024]
+            if labelShown[pin.placeID] == true, let l = labelNodes[pin.placeID] { targets.append(l.simdPosition) }
+            for target in targets {
                 let s = view.projectPoint(SCNVector3(target))
                 let d = hypot(CGFloat(s.x) - point.x, CGFloat(s.y) - point.y)
                 if d < 34 && d < (best?.1 ?? .infinity) { best = (pin.placeID, d) }
@@ -253,6 +284,7 @@ final class ExploreGlobe: NSObject, SCNSceneRendererDelegate {
         }
         updateCamera()
         lock.unlock()
+        declutter(renderer, dt: dt)
     }
 
     private func updateCamera() {
@@ -270,12 +302,61 @@ final class ExploreGlobe: NSObject, SCNSceneRendererDelegate {
             node.simdScale = simd_float3(repeating: s * big)
         }
         for (id, node) in labelNodes {
-            node.simdScale = simd_float3(repeating: s)
-            let pin = pins.first { $0.placeID == id }
-            let show = id == selected || distance < 2.2 || (pin?.isHome == true && distance < 3.6)
-            node.opacity = show ? 1 : 0
+            let k = labelScale(id)
+            node.simdScale = simd_float3(repeating: k)
             node.simdPosition = simd_normalize(node.simdPosition) * (1.0 + 0.024 * s)
         }
+    }
+
+    /// Labels keep about the same size on screen, growing a little as you zoom in (up to a
+    /// quarter bigger close to the ground) so names stay readable.
+    private func labelScale(_ id: Int) -> Float {
+        let s = Float(min(max((distance - 1) / 0.75, 0.1), 3.4))
+        let zoom = Float(min(max((2.4 - distance) / 1.3, 0), 1))
+        return s * (1 + 0.25 * zoom) * (id == selected ? 1.1 : 1)
+    }
+
+    /// Shows as many labels as fit without touching: the selected place first, then home,
+    /// then the places you went to most. The rest fade out until you zoom in further.
+    private func declutter(_ renderer: SCNSceneRenderer, dt: Double) {
+        lock.lock()
+        let dist = distance, sel = selected
+        lock.unlock()
+        let cam = cameraNode.simdPosition
+        let right = cameraNode.simdWorldRight, up = cameraNode.simdWorldUp
+        let ranked = pins.sorted { a, b in
+            func rank(_ p: Pin) -> (Int, Int, Int) { (p.placeID == sel ? 2 : 0, p.isHome ? 1 : 0, p.visits) }
+            let ra = rank(a), rb = rank(b)
+            return ra != rb ? ra > rb : a.placeID < b.placeID
+        }
+        var taken: [CGRect] = []
+        var shown: [Int: Bool] = [:]
+        for pin in ranked {
+            guard let node = labelNodes[pin.placeID] else { continue }
+            var show = false
+            let base = simd_normalize(node.simdPosition)
+            // Far side of the planet, or zoomed right out (only the selected place says its name).
+            let facing = simd_dot(base, simd_normalize(cam - node.simdPosition)) > 0.12
+            if facing && (dist < 3.4 || pin.placeID == sel) {
+                let k = labelScale(pin.placeID)
+                let h = Self.labelHeight * k, w = h * (labelAspect[pin.placeID] ?? 3)
+                let c = node.simdPosition + up * (Self.labelLift * k)
+                let p0 = renderer.projectPoint(SCNVector3(c - right * (w / 2) - up * (h / 2)))
+                let p1 = renderer.projectPoint(SCNVector3(c + right * (w / 2) + up * (h / 2)))
+                let rect = CGRect(x: CGFloat(min(p0.x, p1.x)), y: CGFloat(min(p0.y, p1.y)),
+                                  width: CGFloat(abs(p1.x - p0.x)), height: CGFloat(abs(p1.y - p0.y)))
+                    .insetBy(dx: -4, dy: -3)
+                if pin.placeID == sel || !taken.contains(where: { $0.intersects(rect) }) {
+                    show = true
+                    taken.append(rect)
+                }
+            }
+            shown[pin.placeID] = show
+            let target: CGFloat = show ? 1 : 0
+            node.opacity += (target - node.opacity) * CGFloat(min(dt * 12, 1))
+            if abs(node.opacity - target) < 0.01 { node.opacity = target }
+        }
+        lock.lock(); labelShown = shown; lock.unlock()
     }
 }
 

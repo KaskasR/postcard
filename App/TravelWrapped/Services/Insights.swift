@@ -28,7 +28,9 @@ enum Insights {
     static let earthCircumferenceKm = 40_075.0
     static let moonKm = 384_400.0
 
-    static func trips(_ tl: TravelTimeline, label: (Int) -> String) -> [TripSummary] {
+    /// - Parameter picks: photos the user chose for the video. The trip's cover follows them,
+    ///   so changing a stop's photo changes the trip's picture everywhere too.
+    static func trips(_ tl: TravelTimeline, picks: Set<String> = [], label: (Int) -> String) -> [TripSummary] {
         tl.trips.map { trip in
             let visits = tl.visits(in: trip)
             var dest: [Int] = []
@@ -44,11 +46,15 @@ enum Insights {
                 }
             }
             let title = names.count <= 3 ? names.joined(separator: " · ") : "\(names[0]) + \(names.count - 1) more"
-            let biggest = visits.filter { $0.placeID != tl.homePlaceID }.max { $0.photoIDs.count < $1.photoIDs.count }
+            let away = visits.filter { $0.placeID != tl.homePlaceID }
+            let biggest = away.max { $0.photoIDs.count < $1.photoIDs.count }
+            // The biggest stop's pick, else any stop's pick, else the biggest stop's middle photo.
+            let picked = ([biggest].compactMap { $0 } + away).lazy
+                .compactMap { v in v.photoIDs.first(where: picks.contains) }.first
             var flags: [String] = []
             for id in dest { if let f = tl.places[id].name?.flag, !flags.contains(f) { flags.append(f) } }
             return TripSummary(trip: trip, title: title.isEmpty ? "Trip" : title, destinations: dest, flags: flags,
-                               heroPhotoID: biggest.map { $0.photoIDs[$0.photoIDs.count / 2] },
+                               heroPhotoID: picked ?? biggest.map { $0.photoIDs[$0.photoIDs.count / 2] },
                                km: legs.reduce(0) { $0 + $1.distanceKm }, transports: transports,
                                photoCount: visits.reduce(0) { $0 + $1.photoIDs.count })
         }

@@ -19,7 +19,16 @@ final class AppModel {
 
     var phase: Phase = .onboarding
     var tab: Tab = .home
-    var year = Calendar.current.component(.year, from: Date())
+    /// The year on show, or `AppModel.allYears` (0) for every photo ever.
+    var year = Calendar.current.component(.year, from: Date()) {
+        didSet { Date.pcRangeShowsYear = year == Self.allYears }
+    }
+    static let allYears = 0
+    var isAllYears: Bool { year == Self.allYears }
+    /// "2026", or "All years".
+    var yearTitle: String { isAllYears ? "All years" : String(year) }
+    /// The reel's title: "2026 in travel", or "All my travels".
+    var reelTitle: String { isAllYears ? "All my travels" : "\(String(year)) in travel" }
     var isDemo = false
     /// Shows the review sheet (photos that may not be yours).
     var showReview = false
@@ -104,11 +113,20 @@ final class AppModel {
         } ?? []
     }
 
+    /// Every photo on show (removed ones left out), each where it was really taken.
+    var visiblePoints: [PhotoPoint] {
+        let r = rejectedPhotos
+        return r.isEmpty ? points : points.filter { !r.contains($0.id) }
+    }
+
+    /// Identifies what's on show, for caches keyed by scope ("2026", "all", "demo").
+    var scopeKey: String { isDemo ? "demo" : isAllYears ? "all" : String(year) }
+
     var story: Story? { story(options: ReelOptions.current) }
 
     func story(options: ReelOptions) -> Story? {
-        timeline.map { Story(timeline: $0, title: "\(String(year)) in travel", routes: routes, options: options, picks: pickedPhotos,
-                              label: { self.label($0) }) }
+        timeline.map { Story(timeline: $0, title: reelTitle, routes: routes, options: options, picks: pickedPhotos,
+                              label: { self.label($0) }, cover: coverPhoto) }
     }
 
     func tripStory(_ trip: Trip, options: ReelOptions = .current) -> Story? {
@@ -126,8 +144,9 @@ final class AppModel {
             // Several countries: the same "London · Paris · Rome" title as the trips list.
             name = summary.title
         }
+        let cover = Insights.trips(tl, picks: pickedPhotos, label: { label($0) }).first(where: { $0.trip.id == trip.id })?.heroPhotoID
         return Story(timeline: tl, title: name, legIDs: Set(trip.legIDs), routes: routes, options: options, picks: pickedPhotos,
-                     label: { self.label($0) })
+                     label: { self.label($0) }, cover: cover)
     }
 
     /// The trip that was happening on `date` (trip ids change when trips are edited).
@@ -158,6 +177,27 @@ final class AppModel {
         return shared
     }
 
+    // MARK: Reel cover
+
+    /// Cover photos the user chose from their camera roll, per year (0 = All years).
+    private(set) var covers: [Int: String] = (UserDefaults.standard.dictionary(forKey: "reelCovers") as? [String: String] ?? [:])
+        .reduce(into: [:]) { if let y = Int($1.key) { $0[y] = $1.value } }
+
+    /// The reel's cover: your pick, else the first trip's photo.
+    var coverPhoto: String? {
+        if let c = covers[year] { return c }
+        guard let tl = timeline else { return nil }
+        return Insights.trips(tl, picks: pickedPhotos) { self.label($0) }.first(where: { $0.heroPhotoID != nil })?.heroPhotoID
+    }
+
+    var hasCustomCover: Bool { covers[year] != nil }
+
+    func setCover(_ id: String?) {
+        covers[year] = id
+        UserDefaults.standard.set(Dictionary(uniqueKeysWithValues: covers.map { (String($0.key), $0.value) }), forKey: "reelCovers")
+        revision += 1
+    }
+
     func place(_ id: Int) -> Place? { timeline.flatMap { id < $0.places.count ? $0.places[id] : nil } }
 
     // MARK: Actions
@@ -173,8 +213,9 @@ final class AppModel {
 
         phase = .scanning("Reading where your photos were taken…", 0.15)
         let cal = Calendar.current
-        let start = cal.date(from: DateComponents(year: year, month: 1, day: 1))!
-        let end = cal.date(from: DateComponents(year: year + 1, month: 1, day: 1))!
+        let start = isAllYears ? .distantPast : cal.date(from: DateComponents(year: year, month: 1, day: 1))!
+        let end = isAllYears ? .distantFuture : cal.date(from: DateComponents(year: year + 1, month: 1, day: 1))!
+        Task { await PhotoStats.shared.refresh() }
         let scanner = self.scanner
         var pts = await Task.detached(priority: .userInitiated) { scanner.scan(from: start, to: end) }.value
         guard pts.count >= 5 else { phase = .empty; return }
@@ -201,6 +242,7 @@ final class AppModel {
         isDemo = true
         year = 2026
         points = DemoData.points(year: year, strays: ProcessInfo.processInfo.arguments.contains("-demoStrays"))
+        PhotoStats.shared.setDemo(points.map(\.date), calendar: DemoData.utc)
         clearEdits()
         await reanalyze()
         phase = .ready
@@ -236,10 +278,48 @@ final class AppModel {
 
     private func loadEdits(for year: Int) {
         clearEdits()
-        guard let e = editsByYear[year] else { return }
+        guard let e = year == Self.allYears ? mergedEdits : editsByYear[year] else { return }
         legacyRejected = e.rejected; confirmedPhotos = e.confirmed; removed = e.removed
         transportOverrides = e.transport.compactMapValues(Transport.init(rawValue:))
         pickedPhotos = e.picked
+    }
+
+    /// Every year's edits together (for All years).
+    private var mergedEdits: YearEdits? {
+        let years = editsByYear.filter { $0.key != Self.allYears }.values
+        guard !years.isEmpty else { return nil }
+        var m = YearEdits()
+        var seen = Set<UUID>()
+        for e in years {
+            m.rejected.formUnion(e.rejected); m.confirmed.formUnion(e.confirmed); m.picked.formUnion(e.picked)
+            m.transport.merge(e.transport) { a, _ in a }
+            for item in e.removed where seen.insert(item.id).inserted { m.removed.append(item) }
+        }
+        m.removed.sort { $0.removedAt > $1.removedAt }
+        return m
+    }
+
+    /// All years' edits go back to the years they belong to (by each photo's date), so a
+    /// change made while looking at every year shows in that single year too, and back.
+    private func splitEditsByYear() {
+        let cal = Calendar.current
+        var yearOf: [String: Int] = [:]
+        for p in points { yearOf[p.id] = cal.component(.year, from: p.date) }
+        var out: [Int: YearEdits] = [:]
+        func add(_ ids: Set<String>, _ kp: WritableKeyPath<YearEdits, Set<String>>) {
+            for id in ids { if let y = yearOf[id] { out[y, default: YearEdits()][keyPath: kp].insert(id) } }
+        }
+        add(legacyRejected, \.rejected); add(confirmedPhotos, \.confirmed); add(pickedPhotos, \.picked)
+        for item in removed {
+            let ys = Set(item.photoIDs.compactMap { yearOf[$0] })
+            for y in ys.isEmpty ? [cal.component(.year, from: item.start)] : Array(ys) { out[y, default: YearEdits()].removed.append(item) }
+        }
+        for (key, t) in transportOverrides {
+            let first = String(key.split(separator: ">").first ?? "")
+            if let y = yearOf[first] { out[y, default: YearEdits()].transport[key] = t.rawValue }
+        }
+        // Years with photos in this scan are replaced; other years (none, when scanning all) stay.
+        for y in Set(yearOf.values) { editsByYear[y] = out[y] ?? YearEdits() }
     }
 
     func confirm(_ visit: Visit) {
@@ -435,7 +515,7 @@ final class AppModel {
 
     private func save() {
         guard !isDemo else { return }
-        editsByYear[year] = currentEdits
+        if isAllYears { splitEditsByYear() } else { editsByYear[year] = currentEdits }
         if let data = try? JSONEncoder().encode(editsByYear) { try? data.write(to: Self.editsURL, options: .atomic) }
         let saved = Saved(year: year, points: points, rejected: legacyRejected, confirmed: confirmedPhotos,
                           removed: removed, transport: transportOverrides.mapValues(\.rawValue), picked: pickedPhotos)

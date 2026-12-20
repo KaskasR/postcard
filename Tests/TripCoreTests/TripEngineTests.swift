@@ -264,6 +264,39 @@ struct TripEngineTests {
         #expect(legs(tl, from: City.toronto, to: City.vancouver).first?.transport == .flight)
     }
 
+    @Test("All years: an old holiday with years of no photos around it is its own trip, not home")
+    func yearsWithGaps() {
+        var r = Roll()
+        func at(_ y: Int, _ m: Int, _ d: Int, _ h: Int) -> Date {
+            r.cal.date(from: DateComponents(year: y, month: m, day: d, hour: h))!
+        }
+        let reykjavik = Coordinate(64.1466, -21.9426)
+        for (d, h) in [(8, 10), (8, 15), (9, 11)] { r.add(reykjavik, at(2012, 8, d, h)) }
+        r.add(City.tokyo, at(2018, 3, 30, 9))
+        let old = Set(r.points.map(\.id))
+        r.stay(City.cupertino, from: (1, 1), to: (4, 9))
+        r.stay(City.losAngeles, from: (4, 10), to: (4, 13))
+        r.stay(City.cupertino, from: (4, 14), to: (12, 15))
+        let tl = r.engine.analyze(r.points, confirmedPhotoIDs: old)
+
+        let home = placeNear(tl, City.cupertino)!
+        #expect(tl.homeByMonth["2012-08"] == home.id)
+        #expect(tl.homeByMonth["2018-03"] == home.id)
+        #expect(tl.trips.count == 3)
+        let iceland = tl.trips.first!
+        #expect(r.cal.component(.year, from: iceland.start) == 2012)
+        #expect(r.cal.component(.year, from: iceland.end) == 2012)
+        #expect(iceland.daysAway == 2)
+        let tokyo = tl.trips[1]
+        #expect(r.cal.component(.year, from: tokyo.start) == 2018 && r.cal.component(.year, from: tokyo.end) == 2018)
+        #expect(tl.trips[2].daysAway == 4)
+
+        // Before the user answers about the old stops, they are still trips, just doubtful.
+        let unanswered = r.engine.analyze(r.points)
+        #expect(unanswered.homeByMonth["2012-08"] == home.id)
+        #expect(unanswered.trips.contains { r.cal.component(.year, from: $0.start) == 2012 })
+    }
+
     @Test("Phone upgrade mid-year: both devices count as the user's")
     func phoneUpgrade() {
         var r = Roll()

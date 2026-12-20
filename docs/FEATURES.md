@@ -1,4 +1,4 @@
-# Postcard: what's in the app (round 2, Dec 19 2026)
+# Postcard: what's in the app (round 4, Dec 20 2026)
 
 Everything below was built and tested: frame-by-frame renders of the video on the Mac, the full app in the iPhone 18 Pro simulator (editing, review, customise, export and Save to Photos), and 14 engine tests (`swift test`). All the extras from round 1 are kept.
 
@@ -19,6 +19,42 @@ Everything below was built and tested: frame-by-frame renders of the video on th
 | Close zoom for short trips | Short ground legs zoom in close over sharp Apple Maps imagery (satellite for Blue Marble and Relief; muted light or dark maps for the other styles). Square, feathered tiles bigger than the view, faded in by camera distance, so there's no visible circle or edge. The same imagery goes into the export. The video credits "Close-up maps © Apple" | `Globe/MapPatches.swift` |
 | Place pins on the map | "🇬🇧 London" pills pinned to the place (2D overlay, so they stay sharp at any zoom). The new place pops in, the previous one steps back, the one before fades out, so at most two are clear at once. Pins keep clear of the km counter and flip below their dot when they'd collide | `ReelDirector.overlay`, `ReelHUD` |
 | Microinteractions | Sliding tab-bar highlight with a symbol bounce and haptic, press-down on cards and buttons, count-up numbers, carousel cards that ease at the edges, a gently breathing Play button, passport stamps that "thunk" in, success haptics on export and save, staggered list entry. All respect Reduce Motion | `Theme/Components.swift` (`Motion`, `PressScaleStyle`) |
+
+## Round 4 (Globetrotter-style map, All years, Wrapped, music, cover)
+
+- **Globe tab is now a photo map** (Apple Maps), like Globetrotter's:
+  - your photos sit where each was actually taken, as polaroids with a count badge;
+  - nearby photos stack together and split apart as you zoom in;
+  - zoom is smooth from the whole globe down to street level.
+- **Map controls.**
+  - **Line button:** travel lines on or off.
+  - **Globe/map button:** switches between the 3D satellite globe and a flat map; each remembers its own look.
+  - **Look sheet:** Satellite, Satellite + names, Night map, Day map; line colours; separate flight arcs.
+  - **List button:** your places, and tapping one flies there.
+- **Lines on the map.** They are drawn under the photos and finer on the globe. Flights bow apart so they don't overlap, and drives follow the real road.
+- **Tapping a photo stack** opens its photos, titled by where most of them were ("Austin and 1 more place nearby"), with Zoom in.
+- **The SceneKit globe looks are kept, in the videos.** The research agent found they can't be put onto Apple's map (custom tiles only work on the flat map), so the photo map uses Apple's looks and the videos keep Blue Marble, City Lights and the rest (Customise → Map).
+- **All years** is at the top of the year menu.
+  - Home becomes "All my travels" with an all-time reel; Trips, Globe and Passport cover everything; dates show their year.
+  - Edits you make there are saved back to the year each photo belongs to, so single years stay right.
+  - The trip engine now copes with years of no photos: a long gap ends a trip, and an old year holding only holiday photos still reads as a trip, not as a move. 1 new engine test (29 total).
+- **Wrapped, in Passport.**
+  - **Photo streak:** your current streak, or the year's longest, with the record beside it.
+  - **Landmarks collected:** a slowly turning 3D Apple Maps view of each landmark you photographed, with prev/next, photos and "View list".
+  - **Photos over the years:** a bar per year; tap one to open that year.
+- **Music on your video**, the Instagram way:
+  - Tap Music under the video. You can search, or browse Trending (Apple Music's current chart), Travel or Chill, and tap ▶ to preview.
+  - Picking a song opens "Choose the part": slide the song under the window, which is as long as your video. The chosen part loops while you choose.
+  - "No music" is at the top of the list.
+  - The music follows play, pause, scrubbing and restart. It is in the export too, fading in, fading out at the end, and crossfading if the video is longer than the 30-second preview.
+  - Each video (the year's, each trip's) keeps its own song.
+- **Cover photo.**
+  - Choose one from your camera roll with Cover on the Home card, or in the video's Customise.
+  - It shows on Home and opens the video as a polaroid with the title.
+  - "Use the automatic cover" goes back to the first trip's photo.
+
+### About the music
+Songs are Apple's 30-second iTunes previews, labelled "Song previews courtesy of iTunes", with a "Listen on Apple Music" link. Apple's terms say previews are for promoting the song and not for mixing into videos you share. You chose this option knowing that; before a public release, switch to a licensed source (for example a royalty-free library) or ask Apple.
 
 ## Round 3 (after your second phone test)
 

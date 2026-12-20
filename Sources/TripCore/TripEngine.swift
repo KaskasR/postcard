@@ -51,6 +51,13 @@ public struct TripEngine: Sendable {
         public var alwaysFlightKm = 800.0
         public var alwaysDriveKm = 500.0
         public var airportRadiusKm = 4.0
+        /// Longer than this with no photos, where you were is unknown: no place is carried
+        /// across the gap and a trip ends at it (libraries spanning many years have such gaps).
+        public var maxGapDays = 30.0
+        /// A month with photos on fewer days than this is too thin to say where home was: it
+        /// takes home from the nearest well-photographed month (so an old year holding only
+        /// holiday photos still reads as a trip).
+        public var minHomeEvidenceDays = 4
         public init() {}
     }
 
@@ -257,17 +264,28 @@ public struct TripEngine: Sendable {
         var day = calendar.startOfDay(for: first.start)
         let end = calendar.startOfDay(for: last.end)
         var carry = first.placeID
+        var seen = day
         while day <= end {
-            if let p = lastPlaceOfDay[day] { carry = p }
-            out.append((day, carry))
+            if let p = lastPlaceOfDay[day] { carry = p; seen = day }
+            if day.timeIntervalSince(seen) <= config.maxGapDays * 86_400 { out.append((day, carry)) }
             day = calendar.date(byAdding: .day, value: 1, to: day)!
         }
         return out
     }
 
     func homes(visits: [Visit], places: [Place]) -> [String: Int] {
-        let days = dayTimeline(visits.filter { !$0.needsReview })
+        let sure = visits.filter { !$0.needsReview }
+        let days = dayTimeline(sure)
         guard !days.isEmpty else { return [:] }
+        // Days on which photos were actually taken, per month.
+        var evidence: [String: Set<Date>] = [:]
+        for v in sure {
+            var d = calendar.startOfDay(for: v.start)
+            while d <= v.end {
+                evidence[monthKey(d), default: []].insert(d)
+                d = calendar.date(byAdding: .day, value: 1, to: d)!
+            }
+        }
         let overall = Dictionary(grouping: days, by: \.placeID).max { $0.value.count < $1.value.count }!.key
         var result: [String: Int] = [:]
         for (month, ds) in Dictionary(grouping: days, by: { monthKey($0.day) }) {
@@ -275,6 +293,28 @@ public struct TripEngine: Sendable {
             let best = counts.max { $0.value < $1.value }!
             // A month mostly away (long trip) keeps the overall home unless it's >2/3 of the month.
             result[month] = Double(best.value) / Double(ds.count) > 0.66 || best.key == overall ? best.key : overall
+        }
+        // Thin months borrow home from the nearest well-photographed month.
+        let strong = result.keys.filter { (evidence[$0]?.count ?? 0) >= config.minHomeEvidenceDays }.sorted()
+        if !strong.isEmpty {
+            func index(_ k: String) -> Int { Int(k.prefix(4))! * 12 + Int(k.suffix(2))! }
+            for (month, home) in result where (evidence[month]?.count ?? 0) < config.minHomeEvidenceDays && home != overall {
+                let m = index(month)
+                let nearest = strong.min { abs(index($0) - m) < abs(index($1) - m) }!
+                result[month] = result[nearest]
+            }
+        }
+        // Months with no sure days at all (only doubtful stops, or a gap) take the nearest
+        // known month's home, so their stops can still be trips.
+        let known = (strong.isEmpty ? Array(result.keys) : strong).sorted()
+        if !known.isEmpty {
+            func index(_ k: String) -> Int { Int(k.prefix(4))! * 12 + Int(k.suffix(2))! }
+            for v in visits {
+                for month in [monthKey(v.start), monthKey(v.end)] where result[month] == nil {
+                    let m = index(month)
+                    result[month] = result[known.min { abs(index($0) - m) < abs(index($1) - m) }!]
+                }
+            }
         }
         // Smooth: a single odd month between two equal months is a long trip, not a move.
         let keys = result.keys.sorted()
@@ -392,8 +432,12 @@ public struct TripEngine: Sendable {
             // Include the legs out of and back home. A trip still going at either end of the
             // year (New Year abroad) has no leg out or back: it starts or ends at its stops.
             let tripLegs = legs.filter { ids.contains($0.toVisitID) || ids.contains($0.fromVisitID) }
-            let start = tripLegs.first { $0.toVisitID == run.first!.id }?.departure ?? run.first!.start
-            let end = tripLegs.last { $0.fromVisitID == run.last!.id }?.arrival ?? run.last!.end
+            // After a long gap with no photos the leg out says nothing about when you left.
+            let gap = config.maxGapDays * 86_400
+            let out = tripLegs.first { $0.toVisitID == run.first!.id }?.departure
+            let back = tripLegs.last { $0.fromVisitID == run.last!.id }?.arrival
+            let start = out.flatMap { run.first!.start.timeIntervalSince($0) <= gap ? $0 : nil } ?? run.first!.start
+            let end = back.flatMap { $0.timeIntervalSince(run.last!.end) <= gap ? $0 : nil } ?? run.last!.end
             // Days actually evidenced by photos away from home.
             let days = (calendar.dateComponents([.day], from: calendar.startOfDay(for: run.first!.start),
                                                 to: calendar.startOfDay(for: run.last!.end)).day ?? 0) + 1
@@ -402,7 +446,10 @@ public struct TripEngine: Sendable {
             run = []
         }
         for v in visits {
-            if isAway(v) { run.append(v) } else { close() }
+            guard isAway(v) else { close(); continue }
+            // A long gap with no photos ends the trip: the next stop starts a new one.
+            if let last = run.last, v.start.timeIntervalSince(last.end) > config.maxGapDays * 86_400 { close() }
+            run.append(v)
         }
         close()
         return trips

@@ -18,7 +18,7 @@ struct SettingsView: View {
                     VStack(alignment: .leading, spacing: 22) {
                         Text("Settings").font(.pcDisplay(34)).padding(.top, 8)
 
-                        SectionHeader(title: "Globe style")
+                        SectionHeader(title: "Video globe")
                         LazyVGrid(columns: columns, spacing: 12) {
                             ForEach(GlobeStyle.allCases) { style in
                                 StyleTile(style: style, selected: styleRaw == style.rawValue) {
@@ -53,7 +53,7 @@ struct SettingsView: View {
 
                         SectionHeader(title: "Your photos")
                         VStack(spacing: 0) {
-                            row("arrow.clockwise", "Rescan \(String(model.year))", tint: .pcLilac) { Task { await model.start() } }
+                            row("arrow.clockwise", "Rescan \(model.yearTitle)", tint: .pcLilac) { Task { await model.start() } }
                             Divider().overlay(Color.pcStroke)
                             row("questionmark.circle", "Review doubtful stops", tint: .pcPink) { model.showReview = true }
                             Divider().overlay(Color.pcStroke)

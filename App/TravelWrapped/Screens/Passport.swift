@@ -105,11 +105,14 @@ struct PassportView: View {
                     ScrollView {
                         VStack(alignment: .leading, spacing: 22) {
                             Text("Passport").font(.pcDisplay(34)).padding(.top, 8)
-                            PassportCover(tl: tl, year: model.year)
+                            PassportCover(tl: tl, year: model.isAllYears ? "ALL" : String(model.year))
                             stampsSection(tl)
                             CoverageCard(stamps: PassportData.stamps(tl))
-                            SectionHeader(title: "Your year, day by day")
-                            AwayCalendar(days: PassportData.days(tl, year: model.year), year: model.year, daysAway: tl.stats.daysAway)
+                            WrappedSection()
+                            if !model.isAllYears {
+                                SectionHeader(title: "Your year, day by day")
+                                AwayCalendar(days: PassportData.days(tl, year: model.year), year: model.year, daysAway: tl.stats.daysAway)
+                            }
                             SectionHeader(title: "Footprint")
                             CarbonCard(kg: PassportData.carbonKg(tl))
                             GuessCard(actualKm: tl.stats.kmFlown + tl.stats.kmDriven + tl.stats.kmByTrain)
@@ -133,7 +136,7 @@ struct PassportView: View {
             SectionHeader(title: "Stamps · \(stamps.count)")
             LazyVGrid(columns: [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)], spacing: 14) {
                 ForEach(Array(stamps.enumerated()), id: \.element.id) { i, s in
-                    Button { openStamp = s } label: { StampView(stamp: s, index: i).stampIn(i) }
+                    Button { openStamp = s } label: { StampView(stamp: s, index: i, withYear: model.isAllYears).stampIn(i) }
                         .buttonStyle(PressScaleStyle(scale: 0.94))
                 }
             }
@@ -146,7 +149,7 @@ struct PassportView: View {
 /// The passport's "photo page": travel type, year and a machine-readable-zone joke.
 struct PassportCover: View {
     let tl: TravelTimeline
-    let year: Int
+    let year: String
     var body: some View {
         let p = Insights.personality(tl)
         let s = tl.stats
@@ -155,7 +158,7 @@ struct PassportCover: View {
                 Image("postcard-mark").resizable().renderingMode(.template).scaledToFit().frame(height: 22)
                 Text("POSTCARD PASSPORT").font(.system(.caption, design: .rounded, weight: .heavy)).tracking(2)
                 Spacer()
-                Text(String(year)).font(.system(.caption, design: .monospaced, weight: .bold))
+                Text(year).font(.system(.caption, design: .monospaced, weight: .bold))
             }
             .foregroundStyle(Color.pcInk.opacity(0.8))
             HStack(spacing: 14) {
@@ -194,6 +197,8 @@ struct PassportCover: View {
 struct StampView: View {
     let stamp: CountryStamp
     let index: Int
+    /// Show the year too (the all-years passport spans many).
+    var withYear = false
     private var tint: Color { [Color.pcLilac, .pcPink, .pcLime, .pcSky][(stamp.code.unicodeScalars.reduce(0) { $0 + Int($1.value) } + index) % 4] }
     private var angle: Double { Double((stamp.code.unicodeScalars.map { Int($0.value) }.reduce(0, +) * 7) % 17) - 8 }
     private var round: Bool { index % 3 != 1 }
@@ -204,7 +209,8 @@ struct StampView: View {
             Text(stamp.flag).font(.system(size: 30))
             Text(stamp.name.uppercased()).font(.system(size: 10, weight: .heavy, design: .rounded))
                 .lineLimit(1).minimumScaleFactor(0.5).frame(maxWidth: round ? 62 : 70)
-            Text(stamp.firstVisit.formatted(.dateTime.day().month(.abbreviated)).uppercased())
+            Text((withYear ? stamp.firstVisit.formatted(.dateTime.day().month(.abbreviated).year(.twoDigits))
+                           : stamp.firstVisit.formatted(.dateTime.day().month(.abbreviated))).uppercased())
                 .font(.system(size: 8, weight: .bold, design: .monospaced))
         }
         .foregroundStyle(tint)
@@ -446,13 +452,14 @@ struct CarbonCard: View {
 
 /// Guess-then-reveal: a little game before you see the number.
 struct GuessCard: View {
+    @Environment(AppModel.self) private var model
     let actualKm: Double
     @State private var guess: Double = 20_000
     @State private var revealed = false
     var body: some View {
         let maxKm = max(100_000, (actualKm * 2 / 10_000).rounded(.up) * 10_000)
         VStack(alignment: .leading, spacing: 12) {
-            Text("GUESS YOUR YEAR").font(.system(size: 11, weight: .heavy, design: .rounded)).tracking(1.5).foregroundStyle(Color.pcPink)
+            Text(model.isAllYears ? "GUESS YOUR TRAVELS" : "GUESS YOUR YEAR").font(.system(size: 11, weight: .heavy, design: .rounded)).tracking(1.5).foregroundStyle(Color.pcPink)
             Text("How far do you think you travelled?").font(.system(.title3, design: .rounded, weight: .bold))
             Text("\(Int(guess).formatted()) km").font(.pcDisplay(28)).monospacedDigit()
             Slider(value: $guess, in: 0...maxKm, step: 500).tint(Color.pcPink).disabled(revealed)
@@ -483,6 +490,7 @@ struct GuessCard: View {
 struct YearCard: View {
     let tl: TravelTimeline
     let year: Int
+    private var isAll: Bool { year == AppModel.allYears }
     var body: some View {
         let s = tl.stats
         let p = Insights.personality(tl)
@@ -494,8 +502,8 @@ struct YearCard: View {
             }
             .foregroundStyle(.white)
             Spacer()
-            Text(String(year)).font(.system(size: 22, weight: .heavy, design: .rounded)).foregroundStyle(Color.pcLime)
-            Text("My year\nin travel").font(.system(size: 52, weight: .heavy, design: .rounded)).foregroundStyle(.white)
+            Text(isAll ? "ALL YEARS" : String(year)).font(.system(size: 22, weight: .heavy, design: .rounded)).foregroundStyle(Color.pcLime)
+            Text(isAll ? "My life\nin travel" : "My year\nin travel").font(.system(size: 52, weight: .heavy, design: .rounded)).foregroundStyle(.white)
                 .lineSpacing(-6)
             Text(flags.joined(separator: " ")).font(.system(size: 26)).padding(.top, 8).lineLimit(2)
             Spacer()

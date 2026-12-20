@@ -13,6 +13,8 @@ struct PostcardApp: App {
                         await FrameDump.run(to: URL(fileURLWithPath: args[i + 1]))
                     } else if args.contains("-demo") {
                         await model.loadDemo()
+                    } else {
+                        await PhotoStats.shared.refresh()
                     }
                     // UI-testing shortcuts: -tab explore|trips|passport|settings, -reel, -review
                     if let i = args.firstIndex(of: "-tab"), i + 1 < args.count {
@@ -51,7 +53,7 @@ struct RootView: View {
                             primary: ("Open Settings", { if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) } }))
             case .empty:
                 MessageView(icon: "location.slash", title: "Not enough geotagged photos",
-                            text: "We found fewer than 5 photos with a location in \(String(model.year)). Turn on Location for the Camera (Settings → Privacy → Location Services → Camera) and your next trips will show up.",
+                            text: "We found fewer than 5 photos with a location in \(model.isAllYears ? "your library" : String(model.year)). Turn on Location for the Camera (Settings → Privacy → Location Services → Camera) and your next trips will show up.",
                             primary: ("Try the sample year", { Task { await model.loadDemo() } }))
             case .ready: MainTabs()
             }
@@ -160,12 +162,12 @@ struct OnboardingView: View {
     }
 
     private var yearPicker: some View {
-        let current = Calendar.current.component(.year, from: Date())
         return ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 8) {
-                ForEach((current - 5...current).reversed(), id: \.self) { y in
+                ForEach(YearChoices.years, id: \.self) { y in
                     Chip(title: String(y), selected: model.year == y) { model.year = y }
                 }
+                Chip(title: "All years", selected: model.isAllYears) { model.year = AppModel.allYears }
             }
             .padding(.horizontal, 2)
         }

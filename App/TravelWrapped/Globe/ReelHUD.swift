@@ -50,6 +50,11 @@ struct ReelHUD: View {
                 }
                 .frame(width: size.width, height: size.height)
 
+                if let id = story.cover, let img = photos[id], t < story.intro {
+                    cover(img, u: u, alpha: Self.coverAlpha(t, intro: story.intro))
+                        .frame(width: size.width, height: size.height)
+                }
+
                 if frame.isOutro {
                     finale(u).opacity(frame.outroAlpha)
                         .frame(width: size.width, height: size.height)
@@ -142,6 +147,35 @@ struct ReelHUD: View {
         .padding(.top, 7 * u).padding(.horizontal, 7 * u).padding(.bottom, 9 * u)
         .background(Color(white: 0.98))
         .shadow(color: .black.opacity(0.45), radius: 14 * u, y: 6 * u)
+    }
+
+    // MARK: Cover
+
+    /// Fully shown, then fades out over the last part of the intro as the globe takes over.
+    static func coverAlpha(_ t: Double, intro: Double) -> Double {
+        let a = intro * 0.5, b = intro * 0.92
+        return t <= a ? 1 : t >= b ? 0 : 1 - Story.ease((t - a) / (b - a))
+    }
+
+    private func cover(_ img: UIImage, u: CGFloat, alpha: Double) -> some View {
+        VStack(spacing: 16 * u) {
+            VStack(spacing: 8 * u) {
+                Image(uiImage: img).resizable().scaledToFill()
+                    .frame(width: 210 * u, height: 250 * u).clipped()
+                Text(story.title).font(.custom("Noteworthy-Bold", size: 17 * u))
+                    .foregroundStyle(Color(white: 0.22)).lineLimit(1).minimumScaleFactor(0.6)
+                    .frame(width: 200 * u)
+            }
+            .padding(.top, 10 * u).padding(.horizontal, 10 * u).padding(.bottom, 12 * u)
+            .background(Color(white: 0.98))
+            .shadow(color: .black.opacity(0.5), radius: 18 * u, y: 8 * u)
+            .rotationEffect(.degrees(-3))
+        }
+        .scaleEffect(0.92 + 0.08 * alpha)
+        .offset(y: -12 * u * (1 - alpha))
+        .opacity(alpha)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(Color.black.opacity(0.35 * alpha))
     }
 
     // MARK: Finale

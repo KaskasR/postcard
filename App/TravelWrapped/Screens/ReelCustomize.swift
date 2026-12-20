@@ -1,5 +1,6 @@
 import SwiftUI
 import SceneKit
+import PhotosUI
 import TripCore
 
 /// Everything about the video's look, in one sheet over the live preview. Every choice is
@@ -8,16 +9,15 @@ struct ReelCustomizeView: View {
     @Binding var options: ReelOptions
     @Binding var styleRaw: String
     let source: ReelSource
-    /// The Globe tab only shows what the globe uses: map, colours and flight arcs.
-    var forGlobe = false
     @Environment(\.dismiss) private var dismiss
     @Environment(AppModel.self) private var model
+    @State private var coverItem: PhotosPickerItem?
 
     var body: some View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 22) {
-                    if !forGlobe {
+                    do {
                         section("Speed") {
                             Picker("Speed", selection: $options.pace) {
                                 ForEach(ReelOptions.Pace.allCases) { Text($0.title).tag($0) }
@@ -25,6 +25,40 @@ struct ReelCustomizeView: View {
                             .pickerStyle(.segmented)
                             Text(paceNote).font(.caption).foregroundStyle(Color.pcSecondary)
                                 .contentTransition(.opacity)
+                        }
+                    }
+
+                    if source == .year {
+                        section("Cover") {
+                            HStack(spacing: 14) {
+                                LibraryPhoto(id: model.coverPhoto, size: CGSize(width: 120, height: 140))
+                                    .frame(width: 58, height: 68)
+                                    .padding(4).padding(.bottom, 6).background(Color(white: 0.98))
+                                    .rotationEffect(.degrees(-3))
+                                    .id(model.coverPhoto)
+                                VStack(alignment: .leading, spacing: 6) {
+                                    Text("Opens the video and shows on Home").font(.caption).foregroundStyle(Color.pcSecondary)
+                                    HStack(spacing: 8) {
+                                        PhotosPicker(selection: $coverItem, matching: .images, photoLibrary: .shared()) {
+                                            Label("Choose photo", systemImage: "photo.on.rectangle")
+                                                .font(.system(.subheadline, design: .rounded, weight: .bold))
+                                                .padding(.horizontal, 12).padding(.vertical, 8)
+                                                .background(Capsule().fill(Color.pcLilac)).foregroundStyle(Color.pcInk)
+                                        }
+                                        if model.hasCustomCover {
+                                            Button("Automatic") { model.setCover(nil) }
+                                                .font(.system(.subheadline, design: .rounded, weight: .semibold))
+                                        }
+                                    }
+                                }
+                                Spacer(minLength: 0)
+                            }
+                            .padding(14).pcCard(radius: 22)
+                        }
+                        .onChange(of: coverItem) { _, new in
+                            guard let id = new?.itemIdentifier else { return }
+                            model.setCover(id)
+                            coverItem = nil
                         }
                     }
 
@@ -56,12 +90,7 @@ struct ReelCustomizeView: View {
                         .padding(.horizontal, -20)
                     }
 
-                    if forGlobe {
-                        section("Lines") {
-                            toggle("Separate flight arcs", "Each repeat flight and the way back get their own arc. Repeat drives brighten the same road.", "point.topleft.down.to.point.bottomright.curvepath.fill", $options.separateTrails)
-                                .pcCard(radius: 22)
-                        }
-                    } else {
+                    do {
                         section("Vehicles") {
                             LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)], spacing: 10) {
                                 ForEach(VehicleSet.allCases) { v in
@@ -93,13 +122,7 @@ struct ReelCustomizeView: View {
 
                     Button {
                         withAnimation(Motion.select) {
-                            if forGlobe {
-                                // Only what this sheet shows; the video's speed and extras stay.
-                                options.palette = ReelOptions().palette
-                                options.separateTrails = ReelOptions().separateTrails
-                            } else {
-                                options = ReelOptions()
-                            }
+                            options = ReelOptions()
                             styleRaw = GlobeStyle.satellite.rawValue
                         }
                     } label: { Label("Reset to default", systemImage: "arrow.counterclockwise") }
@@ -110,7 +133,7 @@ struct ReelCustomizeView: View {
                 .padding(20)
             }
             .scrollIndicators(.hidden)
-            .navigationTitle(forGlobe ? "Globe look" : "Customise")
+            .navigationTitle("Customise")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .topBarTrailing) { Button("Done") { dismiss() }.bold() } }
             .sensoryFeedback(.selection, trigger: options)
@@ -122,7 +145,7 @@ struct ReelCustomizeView: View {
 
     private var isDefault: Bool {
         let d = ReelOptions()
-        let same = forGlobe ? (options.palette == d.palette && options.separateTrails == d.separateTrails) : options == d
+        let same = options == d
         return same && styleRaw == GlobeStyle.satellite.rawValue
     }
 
@@ -184,7 +207,7 @@ private struct StyleThumb: View {
     }
 }
 
-private struct PaletteChip: View {
+struct PaletteChip: View {
     let palette: RoutePalette
     let selected: Bool
     let action: () -> Void

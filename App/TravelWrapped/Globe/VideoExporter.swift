@@ -27,7 +27,7 @@ final class VideoExporter: @unchecked Sendable {
     /// Hero photos for every stop, loaded once before rendering.
     static func loadPhotos(for story: Story, size: CGFloat = 600) -> [String: UIImage] {
         var out: [String: UIImage] = [:]
-        for id in Set(story.legs.compactMap(\.heroPhotoID)) {
+        for id in Set(story.legs.compactMap(\.heroPhotoID) + [story.cover].compactMap { $0 }) {
             if let img = PhotoLoader.shared.imageSync(id: id, size: CGSize(width: size, height: size)) { out[id] = img }
         }
         return out

@@ -1,9 +1,11 @@
 import SwiftUI
+import PhotosUI
 import TripCore
 
 struct HomeView: View {
     @Environment(AppModel.self) private var model
     @State private var path = NavigationPath()
+    @State private var coverItem: PhotosPickerItem?
 
     var body: some View {
         NavigationStack(path: $path) {
@@ -71,13 +73,22 @@ struct HomeView: View {
                     .padding(.horizontal, 8).padding(.vertical, 5).background(Capsule().fill(Color.pcLime))
             }
             Menu {
-                let current = Calendar.current.component(.year, from: Date())
-                ForEach((current - 5...current).reversed(), id: \.self) { y in
-                    Button(String(y)) { model.year = y; Task { await model.start() } }
+                Button { open(AppModel.allYears) } label: {
+                    Label("All years", systemImage: "infinity")
+                }
+                Divider()
+                ForEach(YearChoices.years, id: \.self) { y in
+                    Button { open(y) } label: {
+                        if let n = PhotoStats.shared.perYear[y] {
+                            Text("\(String(y))  ·  \(n.formatted()) \(n == 1 ? "photo" : "photos")")
+                        } else {
+                            Text(String(y))
+                        }
+                    }
                 }
             } label: {
                 HStack(spacing: 4) {
-                    Text(String(model.year)).lineLimit(1).fixedSize()
+                    Text(model.yearTitle).lineLimit(1).fixedSize()
                     Image(systemName: "chevron.down").font(.caption.bold())
                 }
                 .font(.system(.subheadline, design: .rounded, weight: .bold))
@@ -92,8 +103,9 @@ struct HomeView: View {
     }
 
     private func hero(_ tl: TravelTimeline, trips: [TripSummary], story: Story?) -> some View {
-        let photo = trips.first(where: { $0.heroPhotoID != nil })?.heroPhotoID
-        return Button { model.showReel = true } label: {
+        let photo = model.coverPhoto
+        return ZStack(alignment: .topTrailing) {
+        Button { model.showReel = true } label: {
             ZStack(alignment: .bottomLeading) {
                 LibraryPhoto(id: photo, size: CGSize(width: 400, height: 460))
                     .frame(height: 400)
@@ -102,7 +114,7 @@ struct HomeView: View {
                                             startPoint: .top, endPoint: .bottom))
                 VStack(alignment: .leading, spacing: 10) {
                     HStack {
-                        Text("YOUR \(String(model.year)) REEL").font(.caption.weight(.heavy)).tracking(1.5)
+                        Text(model.isAllYears ? "YOUR ALL-TIME REEL" : "YOUR \(String(model.year)) REEL").font(.caption.weight(.heavy)).tracking(1.5)
                             .foregroundStyle(Color.pcInk)
                             .padding(.horizontal, 10).padding(.vertical, 5).background(Capsule().fill(Color.pcLime))
                         Spacer()
@@ -112,7 +124,7 @@ struct HomeView: View {
                         }
                     }
                     Spacer()
-                    Text("\(String(model.year)) in travel").font(.pcDisplay(34))
+                    Text(model.reelTitle).font(.pcDisplay(34))
                     Text("\(tl.stats.trips) trips · \(tl.stats.countries.count) countries · \(Int(story?.totalKm ?? 0).formatted()) km")
                         .font(.system(.subheadline, design: .rounded, weight: .semibold)).foregroundStyle(.white.opacity(0.8))
                     HStack {
@@ -132,7 +144,15 @@ struct HomeView: View {
             .foregroundStyle(.white)
         }
         .buttonStyle(PressScaleStyle(scale: 0.98))
-        .accessibilityLabel("Play your \(String(model.year)) travel reel")
+        .accessibilityLabel("Play your \(model.yearTitle) travel reel")
+            CoverPickerButton(item: $coverItem).padding(.top, 52).padding(.trailing, 16)
+        }
+    }
+
+    private func open(_ y: Int) {
+        guard !model.isDemo || y != model.year else { return }
+        model.year = y
+        Task { await model.start() }
     }
 
     private var reviewBanner: some View {
@@ -234,5 +254,46 @@ struct TripCard: View {
         .clipShape(RoundedRectangle(cornerRadius: 26, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: 26, style: .continuous).stroke(Color.pcStroke, lineWidth: 1))
         .foregroundStyle(.white)
+    }
+}
+
+/// The years to offer: every year the library has geotagged photos in (newest first), or
+/// the last six years before the library has been counted.
+enum YearChoices {
+    @MainActor static var years: [Int] {
+        let found = PhotoStats.shared.years
+        if !found.isEmpty { return found }
+        let current = Calendar.current.component(.year, from: Date())
+        return Array((current - 5...current).reversed())
+    }
+}
+
+/// "Cover" chip: pick the reel's cover from the camera roll (shown on Home and as the video
+/// opens), or go back to the automatic one.
+struct CoverPickerButton: View {
+    @Environment(AppModel.self) private var model
+    @Binding var item: PhotosPickerItem?
+    var body: some View {
+        Menu {
+            PhotosPicker(selection: $item, matching: .images, photoLibrary: .shared()) {
+                Label("Choose from camera roll", systemImage: "photo.on.rectangle")
+            }
+            if model.hasCustomCover {
+                Button { model.setCover(nil) } label: { Label("Use the automatic cover", systemImage: "arrow.uturn.backward") }
+            }
+        } label: {
+            Label("Cover", systemImage: "photo.badge.plus")
+                .font(.system(.caption, design: .rounded, weight: .bold))
+                .foregroundStyle(.white)
+                .padding(.horizontal, 10).padding(.vertical, 6)
+                .background(Capsule().fill(Color.pcInk.opacity(0.6)))
+                .overlay(Capsule().stroke(Color.white.opacity(0.15), lineWidth: 1))
+        }
+        .accessibilityLabel("Change reel cover")
+        .onChange(of: item) { _, new in
+            guard let id = new?.itemIdentifier else { return }
+            model.setCover(id)
+            item = nil
+        }
     }
 }

@@ -227,14 +227,20 @@ struct PCTabBar: View {
 // MARK: - Misc
 
 extension Date {
+    /// Ranges name their year when the screen spans many years (All years).
+    nonisolated(unsafe) static var pcRangeShowsYear = false
+
     func pcRange(to end: Date) -> String {
         let cal = Calendar.current
         let fmt = Date.FormatStyle().month(.abbreviated).day()
-        if cal.isDate(self, inSameDayAs: end) { return formatted(fmt) }
+        let sameYear = cal.isDate(self, equalTo: end, toGranularity: .year)
+        let year = Date.pcRangeShowsYear || !sameYear ? ", \(end.formatted(.dateTime.year()))" : ""
+        if cal.isDate(self, inSameDayAs: end) { return formatted(fmt) + year }
         if cal.isDate(self, equalTo: end, toGranularity: .month) {
-            return "\(formatted(fmt))–\(end.formatted(.dateTime.day()))"
+            return "\(formatted(fmt))–\(end.formatted(.dateTime.day()))" + year
         }
-        return "\(formatted(fmt)) – \(end.formatted(fmt))"
+        if !sameYear { return "\(formatted(fmt.year())) – \(end.formatted(fmt.year()))" }
+        return "\(formatted(fmt)) – \(end.formatted(fmt))" + year
     }
 }
 

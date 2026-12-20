@@ -60,6 +60,11 @@ struct ReelPlayerView: View {
     @State private var exportTask: Task<Void, Never>?
     @State private var showCustomize = false
     @State private var showEditor = false
+    @State private var showMusic = false
+    @State private var music: MusicChoice?
+    @State private var musicLoaded = false
+    @State private var soundtrack: URL?
+    @State private var soundtrackPlayer = SoundtrackPlayer()
 
     private var style: GlobeStyle { GlobeStyle(rawValue: styleRaw) ?? .satellite }
 
@@ -96,7 +101,39 @@ struct ReelPlayerView: View {
             }
             if let p = exportProgress { exportOverlay(p) }
         }
-        .task { rebuild(restart: true) }
+        .task {
+            music = MusicStore.load(musicKey)
+            musicLoaded = true
+            rebuild(restart: true)
+        }
+        // The soundtrack is made for the video's exact length (speed changes remake it).
+        .task(id: "\(music?.song.id ?? 0)-\(music?.start ?? 0)-\(Int((director?.story.duration ?? 0) * 10))") {
+            guard musicLoaded else { return }
+            soundtrack = nil
+            soundtrackPlayer.load(nil)
+            guard let music, let d = director?.story.duration else { return }
+            if let url = try? await MusicService.soundtrack(music, length: d), !Task.isCancelled {
+                soundtrack = url
+                soundtrackPlayer.load(url)
+            }
+        }
+        .task {
+            // Music follows the video: play, pause, scrub and restart.
+            while !Task.isCancelled {
+                soundtrackPlayer.sync(t: clock.t(), playing: clock.isRunning() && !scrubbing)
+                try? await Task.sleep(for: .milliseconds(80))
+            }
+        }
+        // Song previews play in the picker: hold the video (and its music) meanwhile, then
+        // start again from the top so the new song is heard from its chosen start.
+        .onChange(of: showMusic) { _, open in
+            if open { clock.pause() } else { clock.restart() }
+        }
+        .onChange(of: music) { _, new in
+            MusicStore.save(new, musicKey)
+            exportedURL = nil; savedToPhotos = false
+        }
+        .onDisappear { soundtrackPlayer.stop() }
         .onChange(of: options) { _, new in
             model.reelOptions = new
             rebuild()
@@ -110,6 +147,11 @@ struct ReelPlayerView: View {
                 .presentationBackground(Color.pcInk.opacity(0.97))
                 .presentationCornerRadius(30)
         }
+        .sheet(isPresented: $showMusic) {
+            MusicPickerView(choice: $music, length: director?.story.duration ?? 30)
+                .presentationDetents([.large])
+                .presentationCornerRadius(30)
+        }
         .sheet(isPresented: $showEditor) {
             NavigationStack { TripEditorView(isSheet: true) }
                 .presentationDetents([.large])
@@ -119,6 +161,8 @@ struct ReelPlayerView: View {
             Button("OK") { exportError = nil }
         } message: { Text(exportError ?? "") }
     }
+
+    private var musicKey: String { MusicStore.key(scope: model.scopeKey, source: source) }
 
     private var emptyState: some View {
         VStack(spacing: 10) {
@@ -160,8 +204,8 @@ struct ReelPlayerView: View {
 
     static func loadPhotos(_ story: Story) async -> [String: UIImage] {
         var out: [String: UIImage] = [:]
-        for id in Set(story.legs.compactMap(\.heroPhotoID)) {
-            if let img = await PhotoLoader.shared.image(id: id, size: CGSize(width: 600, height: 600)) { out[id] = img }
+        for id in Set(story.legs.compactMap(\.heroPhotoID) + [story.cover].compactMap { $0 }) {
+            if let img = await PhotoLoader.shared.image(id: id, size: CGSize(width: 900, height: 900)) { out[id] = img }
         }
         return out
     }
@@ -195,7 +239,8 @@ struct ReelPlayerView: View {
                         .contentTransition(.numericText())
                 }
             }
-            // Quick controls: speed, customise, edit trips.
+            // Quick controls: speed, music, customise, edit trips.
+            ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 8) {
                 Menu {
                     Picker("Speed", selection: $options.pace) {
@@ -205,11 +250,21 @@ struct ReelPlayerView: View {
                     QuickChip(title: options.pace.title, systemImage: options.pace.symbol)
                 }
                 .accessibilityLabel("Speed, \(options.pace.title)")
+                Button { showMusic = true } label: {
+                    QuickChip(title: music?.song.title ?? "Music", systemImage: music == nil ? "music.note" : "music.note.list",
+                              highlighted: music != nil)
+                        .frame(maxWidth: 170)
+                }
+                .buttonStyle(PressScaleStyle())
+                .accessibilityLabel(music.map { "Music: \($0.song.title) by \($0.song.artist)" } ?? "Add music")
                 Button { showCustomize = true } label: { QuickChip(title: "Customise", systemImage: "paintpalette.fill") }
                     .buttonStyle(PressScaleStyle())
                 Button { showEditor = true } label: { QuickChip(title: "Edit trips", systemImage: "pencil") }
                     .buttonStyle(PressScaleStyle())
             }
+            .padding(.horizontal, 2)
+            }
+            .scrollClipDisabled()
             .sensoryFeedback(.selection, trigger: options.pace)
             HStack(spacing: 12) {
                 CircleIconButton(systemName: "backward.end.fill", size: 48) { clock.restart() }
@@ -281,13 +336,20 @@ struct ReelPlayerView: View {
         clock.pause()
         let style = self.style
         let ready = patchesStyle == style ? patches : []
+        let music = self.music, baked = self.soundtrack
         exportTask = Task.detached(priority: .userInitiated) {
             do {
                 // Same close-up maps as the preview (fetched now if they weren't yet).
                 let imgs = ready.isEmpty ? await MapPatches.fetch(for: story, style: style) : ready
                 await MainActor.run { exportStage = "" }
-                let url = try await VideoExporter().export(story: story, style: style, patches: imgs) { p in
-                    Task { @MainActor in if exportProgress != nil { exportProgress = p } }
+                var url = try await VideoExporter().export(story: story, style: style, patches: imgs) { p in
+                    Task { @MainActor in if exportProgress != nil { exportProgress = p * 0.97 } }
+                }
+                if let music {
+                    await MainActor.run { exportStage = "Adding music…" }
+                    let audio: URL
+                    if let baked { audio = baked } else { audio = try await MusicService.soundtrack(music, length: story.duration) }
+                    url = try await MusicService.addSoundtrack(audio, to: url)
                 }
                 await MainActor.run {
                     exportedURL = url
@@ -315,12 +377,14 @@ struct ReelPlayerView: View {
 struct QuickChip: View {
     let title: String
     let systemImage: String
+    var highlighted = false
     var body: some View {
         Label(title, systemImage: systemImage)
             .font(.system(.subheadline, design: .rounded, weight: .semibold))
-            .foregroundStyle(.white)
+            .lineLimit(1)
+            .foregroundStyle(highlighted ? Color.pcInk : .white)
             .padding(.horizontal, 12).padding(.vertical, 8)
-            .background(Capsule().fill(Color.pcRaised))
+            .background(Capsule().fill(highlighted ? Color.pcLime : Color.pcRaised))
             .overlay(Capsule().stroke(Color.white.opacity(0.1), lineWidth: 1))
             .contentTransition(.symbolEffect(.replace))
     }

@@ -48,6 +48,8 @@ struct Story {
     let trip: (stops: Int, days: Int, countries: Int, photos: Int)?
     let intro: Double
     let outro: Double
+    /// The reel's cover photo, shown with the title as the video opens.
+    let cover: String?
 
     var duration: Double { (legs.last?.end ?? intro) + outro }
 
@@ -57,12 +59,15 @@ struct Story {
     ///   - picks: photos the user chose to show at stops.
     ///   - label: place names as the app shows them (defaults to the timeline's own labels).
     init(timeline: TravelTimeline, title: String, legIDs: Set<Int>? = nil, routes: [Int: [Coordinate]] = [:],
-         options: ReelOptions = ReelOptions(), picks: Set<String> = [], label: ((Int) -> String)? = nil) {
+         options: ReelOptions = ReelOptions(), picks: Set<String> = [], label: ((Int) -> String)? = nil,
+         cover: String? = nil) {
         self.title = title
+        self.cover = cover
         self.stats = timeline.stats
         self.options = options
         let speed = options.pace.speed
-        intro = max(1.8 / speed, 1.1)
+        // With a cover photo the video opens on it for a moment (it's also the thumbnail).
+        intro = cover == nil ? max(1.8 / speed, 1.1) : max(2.8 / speed, 2.0)
         outro = 4.5
         if let legIDs, let trip = timeline.trips.first(where: { !legIDs.isDisjoint(with: $0.legIDs) }) {
             let away = timeline.visits(in: trip).filter { $0.placeID != timeline.homePlaceID }

@@ -3,35 +3,61 @@ import TripCore
 
 struct PlaceSelection: Identifiable, Hashable { let id: Int }
 
-/// "Google Earth" for your year: spin the globe, tap any spot to see your photos there.
+/// Every photo of the year on a map, each where it was taken, with your travel lines on
+/// top. A satellite globe when zoomed out, Apple Maps all the way down to the street.
 struct ExploreView: View {
     @Environment(AppModel.self) private var model
-    @AppStorage(GlobeStyle.storageKey) private var styleRaw = GlobeStyle.satellite.rawValue
-    @State private var globe: ExploreGlobe?
+    @AppStorage(MapLook.storageKey) private var lookRaw = MapLook.satellite.rawValue
+    @AppStorage("mapLastFlat") private var lastFlatRaw = MapLook.dark.rawValue
+    @AppStorage("mapLastGlobe") private var lastGlobeRaw = MapLook.satellite.rawValue
+    @AppStorage("mapShowLines") private var showLines = true
+    @State private var controller = PhotoMapController()
+    @State private var groups: [PhotoGroup] = []
+    @State private var groupsKey = ""
+    @State private var lines: [MapLine] = []
+    @State private var linesKey = ""
+    @State private var picked: PickedPhotos?
     @State private var selection: PlaceSelection?
     @State private var showList = false
-    @State private var showCustomize = false
+    @State private var showLook = false
+
+    private var look: MapLook { MapLook(rawValue: lookRaw) ?? .satellite }
 
     var body: some View {
         ZStack(alignment: .top) {
             Color.black.ignoresSafeArea()
-            if let globe {
-                ExploreGlobeView(globe: globe).ignoresSafeArea()
-                    .id(ObjectIdentifier(globe))   // a new look builds a new globe: swap the view too
+            if !groupsKey.isEmpty {
+                PhotoMapView(groups: groups, groupsKey: groupsKey, lines: showLines ? lines : [],
+                             linesKey: linesKey + (showLines ? "" : "-off"), look: look, start: homeCoordinate,
+                             controller: controller) { ids, c in
+                    picked = PickedPhotos(ids: ids, coordinate: c)
+                }
+                .ignoresSafeArea()
             }
             header
         }
-        .task(id: "\(styleRaw)-\(model.revision)-\(model.reelOptions.palette.rawValue)-\(model.reelOptions.separateTrails)") { build() }
-        .sheet(item: $selection, onDismiss: { globe?.select(nil) }) { sel in
+        .task(id: "\(model.scopeKey)-\(model.revision)") { buildPhotos() }
+        .task(id: "\(model.revision)-\(model.reelOptions.palette.rawValue)-\(model.reelOptions.separateTrails)") { buildLines() }
+        .sheet(item: $picked) { p in
+            PhotoGroupSheet(ids: p.ids, coordinate: p.coordinate) { coords in
+                picked = nil
+                controller.show(coords)
+            }
+            .presentationDetents([.fraction(0.5), .large])
+            .presentationBackgroundInteraction(.enabled(upThrough: .fraction(0.5)))
+            .presentationBackground(Color.pcInk)
+            .presentationCornerRadius(32)
+        }
+        .sheet(item: $selection) { sel in
             PlaceDetailView(placeID: sel.id)
                 .presentationDetents([.fraction(0.45), .large])
                 .presentationBackgroundInteraction(.enabled(upThrough: .fraction(0.45)))
                 .presentationBackground(Color.pcInk)
                 .presentationCornerRadius(32)
         }
-        .sheet(isPresented: $showCustomize) {
+        .sheet(isPresented: $showLook) {
             @Bindable var model = model
-            ReelCustomizeView(options: $model.reelOptions, styleRaw: $styleRaw, source: .year, forGlobe: true)
+            MapLookView(options: $model.reelOptions, lookRaw: $lookRaw, showLines: $showLines)
                 .presentationDetents([.medium, .large])
                 .presentationBackgroundInteraction(.enabled(upThrough: .medium))
                 .presentationBackground(Color.pcInk.opacity(0.97))
@@ -42,43 +68,267 @@ struct ExploreView: View {
                 .presentationDetents([.medium, .large])
                 .presentationBackground(Color.pcInk)
         }
+        .onChange(of: lookRaw) { _, new in
+            guard let l = MapLook(rawValue: new) else { return }
+            if l.isGlobe { lastGlobeRaw = new } else { lastFlatRaw = new }
+        }
+        .sensoryFeedback(.selection, trigger: lookRaw)
+        .sensoryFeedback(.selection, trigger: showLines)
     }
 
-    private func build() {
-        guard let tl = model.timeline else { return }
-        let g = ExploreGlobe(timeline: tl, routes: model.routes, labels: { model.label($0) },
-                             style: GlobeStyle(rawValue: styleRaw) ?? .satellite, options: model.reelOptions,
-                             camera: globe?.cameraState)
-        g.onSelect = { id in
-            Task { @MainActor in if let id { select(id) } }
+    private var homeCoordinate: Coordinate? {
+        model.timeline?.homePlaceID.flatMap { model.place($0)?.center }
+    }
+
+    private func buildPhotos() {
+        let pts = model.visiblePoints, picks = model.pickedPhotos
+        let key = "\(model.scopeKey)-\(model.revision)"
+        Task.detached(priority: .userInitiated) {
+            let g = PhotoGroup.make(pts, picks: picks)
+            await MainActor.run { groups = g; groupsKey = key }
         }
-        globe = g
+    }
+
+    private func buildLines() {
+        guard let tl = model.timeline else { lines = []; return }
+        lines = MapLine.make(tl, routes: model.routes, options: model.reelOptions)
+        linesKey = "\(model.revision)-\(model.reelOptions.palette.rawValue)-\(model.reelOptions.separateTrails)"
     }
 
     private func select(_ id: Int) {
-        globe?.select(id)
+        if let c = model.place(id)?.center { controller.fly(to: c, distance: id == model.timeline?.homePlaceID ? 120_000 : 80_000) }
         selection = PlaceSelection(id: id)
     }
 
     private var header: some View {
         let tl = model.timeline
-        return HStack(spacing: 10) {
+        let photos = model.visiblePoints.count
+        return HStack(spacing: 8) {
             VStack(alignment: .leading, spacing: 2) {
-                Text("Your \(String(model.year)) globe").font(.system(.headline, design: .rounded, weight: .bold))
-                Text("\(tl?.usedPlaceIDs.count ?? 0) places · \(tl?.stats.countries.count ?? 0) countries")
+                Text(model.isAllYears ? "Your map" : "Your \(String(model.year)) map").font(.system(.headline, design: .rounded, weight: .bold))
+                Text("\(photos.formatted()) photos · \(tl?.stats.countries.count ?? 0) countries")
                     .font(.caption).foregroundStyle(Color.pcSecondary).lineLimit(1)
             }
-            Spacer()
-            CircleIconButton(systemName: "slider.horizontal.3") { showCustomize = true }
-                .accessibilityLabel("Customise")
-            CircleIconButton(systemName: "list.bullet") { showList = true }
-            CircleIconButton(systemName: "house.fill") {
-                if let h = tl?.homePlaceID { select(h) }
+            Spacer(minLength: 4)
+            CircleIconButton(systemName: showLines ? "point.topleft.down.to.point.bottomright.curvepath.fill"
+                                                   : "point.topleft.down.to.point.bottomright.curvepath", size: 40) {
+                withAnimation(.snappy) { showLines.toggle() }
             }
+            .opacity(showLines ? 1 : 0.6)
+            .accessibilityLabel(showLines ? "Hide travel lines" : "Show travel lines")
+            CircleIconButton(systemName: look.isGlobe ? "map.fill" : "globe.americas.fill", size: 40) {
+                lookRaw = look.isGlobe ? lastFlatRaw : lastGlobeRaw
+            }
+            .accessibilityLabel(look.isGlobe ? "Switch to flat map" : "Switch to globe")
+            CircleIconButton(systemName: "slider.horizontal.3", size: 40) { showLook = true }
+                .accessibilityLabel("Map look")
+            CircleIconButton(systemName: "list.bullet", size: 40) { showList = true }
+                .accessibilityLabel("Places")
         }
-        .padding(.horizontal, 16).padding(.vertical, 12)
+        .padding(.leading, 16).padding(.trailing, 10).padding(.vertical, 10)
         .pcGlass(radius: 26)
         .padding(.horizontal, 14).padding(.top, 6)
+    }
+}
+
+struct PickedPhotos: Identifiable {
+    let id = UUID()
+    let ids: [String]
+    let coordinate: Coordinate
+}
+
+/// The photos under a pin: where and when, every photo, and a way to zoom in on them.
+struct PhotoGroupSheet: View {
+    @Environment(AppModel.self) private var model
+    let ids: [String]
+    let coordinate: Coordinate
+    let onZoom: ([Coordinate]) -> Void
+    @State private var viewer: PhotoViewerItem?
+    private let columns = [GridItem(.flexible(), spacing: 3), GridItem(.flexible(), spacing: 3), GridItem(.flexible(), spacing: 3)]
+
+    var body: some View {
+        let set = Set(ids)
+        let pts = model.visiblePoints.filter { set.contains($0.id) }.sorted { $0.date > $1.date }
+        let (place, others) = places(pts)
+        ScrollView {
+            VStack(alignment: .leading, spacing: 16) {
+                HStack(alignment: .top) {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("\(place.map { model.place($0)?.name?.flag ?? "📍" } ?? "📍") \(place.map { model.label($0) } ?? "Photos here")")
+                            .font(.pcDisplay(26)).lineLimit(2).minimumScaleFactor(0.7)
+                        if others > 0 {
+                            Text("and \(others) more place\(others == 1 ? "" : "s") nearby").font(.subheadline.weight(.semibold))
+                                .foregroundStyle(Color.pcLilac)
+                        }
+                        if let first = pts.last?.date, let last = pts.first?.date {
+                            Text("\(pts.count) photo\(pts.count == 1 ? "" : "s") · \(first.pcRange(to: last))")
+                                .font(.subheadline).foregroundStyle(Color.pcSecondary)
+                        }
+                    }
+                    Spacer()
+                    if spread(pts) > 150 {
+                        Button { onZoom(pts.map(\.coordinate)) } label: {
+                            Label("Zoom in", systemImage: "plus.magnifyingglass")
+                                .font(.system(.subheadline, design: .rounded, weight: .bold))
+                                .padding(.horizontal, 12).padding(.vertical, 8)
+                                .background(Capsule().fill(Color.pcRaised))
+                        }
+                        .buttonStyle(PressScaleStyle())
+                    }
+                }
+                LazyVGrid(columns: columns, spacing: 3) {
+                    ForEach(Array(pts.enumerated()), id: \.element.id) { i, p in
+                        Button { viewer = PhotoViewerItem(ids: pts.map(\.id), index: i) } label: {
+                            LibraryPhoto(id: p.id, size: CGSize(width: 130, height: 130))
+                                .aspectRatio(1, contentMode: .fill)
+                                .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+            }
+            .padding(20).padding(.bottom, 40)
+        }
+        .scrollIndicators(.hidden)
+        .fullScreenCover(item: $viewer) { PhotoViewer(item: $0) }
+    }
+
+    /// The trip place most of these photos belong to (each photo goes to the nearest place
+    /// within 60 km), and how many other places the rest belong to.
+    private func places(_ pts: [PhotoPoint]) -> (Int?, Int) {
+        guard let tl = model.timeline else { return (nil, 0) }
+        let ids = tl.usedPlaceIDs
+        var counts: [Int: Int] = [:]
+        var lastCell = "", lastPlace: Int?
+        for p in pts {
+            // Neighbouring photos are usually at the same place: skip the search for them.
+            let cell = "\(Int(p.coordinate.latitude * 10)),\(Int(p.coordinate.longitude * 10))"
+            if cell != lastCell {
+                lastCell = cell
+                lastPlace = ids.min { tl.places[$0].center.distanceKm(to: p.coordinate) < tl.places[$1].center.distanceKm(to: p.coordinate) }
+                    .flatMap { tl.places[$0].center.distanceKm(to: p.coordinate) < 60 ? $0 : nil }
+            }
+            if let lastPlace { counts[lastPlace, default: 0] += 1 }
+        }
+        let top = counts.max { $0.value < $1.value }?.key
+        return (top, max(counts.count - 1, 0))
+    }
+
+    /// How far apart the photos are, in metres.
+    private func spread(_ pts: [PhotoPoint]) -> Double {
+        guard let f = pts.first else { return 0 }
+        return pts.map { $0.coordinate.distanceKm(to: f.coordinate) * 1000 }.max() ?? 0
+    }
+}
+
+/// The map's look: Apple Maps style, line colours and which lines to draw.
+struct MapLookView: View {
+    @Binding var options: ReelOptions
+    @Binding var lookRaw: String
+    @Binding var showLines: Bool
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 22) {
+                    VStack(alignment: .leading, spacing: 12) {
+                        SectionHeader(title: "Map")
+                        LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)], spacing: 10) {
+                            ForEach(MapLook.allCases) { l in
+                                MapLookTile(look: l, selected: l.rawValue == lookRaw) {
+                                    withAnimation(Motion.select) { lookRaw = l.rawValue }
+                                }
+                            }
+                        }
+                    }
+                    VStack(alignment: .leading, spacing: 12) {
+                        SectionHeader(title: "Line colours")
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            HStack(spacing: 10) {
+                                ForEach(RoutePalette.allCases) { p in
+                                    PaletteChip(palette: p, selected: p == options.palette) {
+                                        withAnimation(Motion.select) { options.palette = p }
+                                    }
+                                }
+                            }
+                            .padding(.horizontal, 20)
+                        }
+                        .padding(.horizontal, -20)
+                    }
+                    VStack(alignment: .leading, spacing: 12) {
+                        SectionHeader(title: "Lines")
+                        VStack(spacing: 0) {
+                            LookToggle(title: "Travel lines", subtitle: "Your flights, drives and trains between places",
+                                       icon: "point.topleft.down.to.point.bottomright.curvepath.fill", value: $showLines)
+                            Rectangle().fill(Color.pcStroke).frame(height: 1).padding(.leading, 56)
+                            LookToggle(title: "Separate flight arcs", subtitle: "Each repeat flight and the way back get their own arc. Repeat drives brighten the same road.",
+                                       icon: "airplane", value: $options.separateTrails)
+                                .disabled(!showLines).opacity(showLines ? 1 : 0.5)
+                        }
+                        .pcCard(radius: 22)
+                    }
+                    Text("The video's globe has its own looks: open a video and tap Customise.")
+                        .font(.caption).foregroundStyle(Color.pcSecondary)
+                }
+                .padding(20)
+            }
+            .scrollIndicators(.hidden)
+            .navigationTitle("Map look")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .topBarTrailing) { Button("Done") { dismiss() }.bold() } }
+        }
+        .tint(.pcLilac)
+        .preferredColorScheme(.dark)
+    }
+}
+
+struct MapLookTile: View {
+    let look: MapLook
+    let selected: Bool
+    let action: () -> Void
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 10) {
+                Image(systemName: look.symbol).font(.system(size: 18, weight: .bold)).foregroundStyle(.white)
+                    .frame(width: 44, height: 44)
+                    .background(LinearGradient(colors: look.tint, startPoint: .topLeading, endPoint: .bottomTrailing),
+                                in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(look.title).font(.system(.subheadline, design: .rounded, weight: .bold)).lineLimit(1)
+                        .minimumScaleFactor(0.8)
+                    Text(look.subtitle).font(.caption2).foregroundStyle(Color.pcSecondary)
+                }
+                Spacer(minLength: 0)
+            }
+            .padding(10)
+            .pcCard(radius: 18, fill: selected ? Color.pcRaised : Color.pcPlum)
+            .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).stroke(selected ? Color.pcLilac : .clear, lineWidth: 2))
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("\(look.title), \(look.subtitle)")
+        .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+}
+
+struct LookToggle: View {
+    let title: String, subtitle: String, icon: String
+    @Binding var value: Bool
+    var body: some View {
+        Toggle(isOn: $value.animation(Motion.select)) {
+            HStack(spacing: 12) {
+                Image(systemName: icon).font(.system(size: 14, weight: .bold))
+                    .foregroundStyle(value ? Color.pcInk : Color.pcSecondary)
+                    .frame(width: 32, height: 32)
+                    .background(Circle().fill(value ? Color.pcLime : Color.pcRaised))
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(title).font(.system(.subheadline, design: .rounded, weight: .semibold))
+                    Text(subtitle).font(.caption).foregroundStyle(Color.pcSecondary)
+                }
+            }
+        }
+        .tint(.pcLime)
+        .padding(.horizontal, 12).padding(.vertical, 12)
     }
 }
 

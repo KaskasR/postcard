@@ -231,6 +231,7 @@ struct ReelPlayerView: View {
                 }
             }
             .animation(.snappy(duration: 0.3), value: exportedURL != nil)
+            .sensoryFeedback(.success, trigger: exportedURL != nil) { _, new in new }
         }
         .padding(.horizontal, 18).padding(.bottom, 4)
     }

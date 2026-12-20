@@ -133,8 +133,8 @@ struct PassportView: View {
             SectionHeader(title: "Stamps · \(stamps.count)")
             LazyVGrid(columns: [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)], spacing: 14) {
                 ForEach(Array(stamps.enumerated()), id: \.element.id) { i, s in
-                    Button { openStamp = s } label: { StampView(stamp: s, index: i) }
-                        .buttonStyle(.plain)
+                    Button { openStamp = s } label: { StampView(stamp: s, index: i).stampIn(i) }
+                        .buttonStyle(PressScaleStyle(scale: 0.94))
                 }
             }
             .padding(14)
@@ -194,7 +194,7 @@ struct PassportCover: View {
 struct StampView: View {
     let stamp: CountryStamp
     let index: Int
-    private var tint: Color { [Color.pcLilac, .pcPink, .pcLime, .pcSky][abs(stamp.code.hashValue &+ index) % 4] }
+    private var tint: Color { [Color.pcLilac, .pcPink, .pcLime, .pcSky][(stamp.code.unicodeScalars.reduce(0) { $0 + Int($1.value) } + index) % 4] }
     private var angle: Double { Double((stamp.code.unicodeScalars.map { Int($0.value) }.reduce(0, +) * 7) % 17) - 8 }
     private var round: Bool { index % 3 != 1 }
 
@@ -578,6 +578,48 @@ struct YearCardShareView: View {
             let r = ImageRenderer(content: YearCard(tl: tl, year: model.year))
             r.scale = 3
             image = r.uiImage
+        }
+    }
+}
+
+// MARK: - Stamp-in
+
+extension View {
+    /// Stamps "thunk" onto the page the first time the passport opens: drop in big, squash, settle.
+    func stampIn(_ index: Int) -> some View { modifier(StampIn(index: index)) }
+}
+
+private struct StampIn: ViewModifier {
+    let index: Int
+    @State private var go = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    /// Only the first time per launch, so scrolling back doesn't replay it.
+    @MainActor private static var played = false
+
+    struct Values { var scale = 1.0; var opacity = 1.0 }
+
+    func body(content: Content) -> some View {
+        if reduceMotion || Self.played {
+            content
+        } else {
+            content
+                .keyframeAnimator(initialValue: Values(scale: 1.6, opacity: 0), trigger: go) { view, v in
+                    view.scaleEffect(v.scale).opacity(v.opacity)
+                } keyframes: { _ in
+                    KeyframeTrack(\.scale) {
+                        LinearKeyframe(1.6, duration: 0.02 + 0.05 * Double(min(index, 12)))
+                        CubicKeyframe(0.9, duration: 0.16)
+                        SpringKeyframe(1.0, duration: 0.3, spring: .snappy)
+                    }
+                    KeyframeTrack(\.opacity) {
+                        LinearKeyframe(0, duration: 0.02 + 0.05 * Double(min(index, 12)))
+                        LinearKeyframe(1, duration: 0.1)
+                    }
+                }
+                .onAppear {
+                    go = true
+                    Task { try? await Task.sleep(for: .seconds(2)); Self.played = true }
+                }
         }
     }
 }

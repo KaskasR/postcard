@@ -34,7 +34,7 @@ struct HomeView: View {
                     SectionHeader(title: "Highlights")
                     ScrollView(.horizontal, showsIndicators: false) {
                         HStack(spacing: 12) {
-                            ForEach(insights) { InsightCard(insight: $0) }
+                            ForEach(insights) { InsightCard(insight: $0).carouselTransition() }
                         }
                         .padding(.horizontal, 20)
                     }
@@ -45,7 +45,8 @@ struct HomeView: View {
                     ScrollView(.horizontal, showsIndicators: false) {
                         HStack(spacing: 12) {
                             ForEach(trips) { t in
-                                NavigationLink(value: TripRoute(t)) { TripCard(summary: t) }.buttonStyle(.plain)
+                                NavigationLink(value: TripRoute(t)) { TripCard(summary: t) }
+                                    .buttonStyle(PressScaleStyle()).carouselTransition()
                             }
                         }
                         .padding(.horizontal, 20)
@@ -115,9 +116,7 @@ struct HomeView: View {
                     Text("\(tl.stats.trips) trips · \(tl.stats.countries.count) countries · \(Int(story?.totalKm ?? 0).formatted()) km")
                         .font(.system(.subheadline, design: .rounded, weight: .semibold)).foregroundStyle(.white.opacity(0.8))
                     HStack {
-                        Label("Play", systemImage: "play.fill")
-                            .font(.system(.headline, design: .rounded, weight: .bold)).foregroundStyle(Color.pcInk)
-                            .padding(.horizontal, 22).padding(.vertical, 12).background(Capsule().fill(Color.white))
+                        BreathingPlayPill()
                         Spacer()
                         FlagRow(flags: trips.flatMap(\.flags).reduce(into: [String]()) { if !$0.contains($1) { $0.append($1) } })
                     }
@@ -130,7 +129,7 @@ struct HomeView: View {
             .overlay(RoundedRectangle(cornerRadius: 32, style: .continuous).stroke(Color.pcStroke, lineWidth: 1))
             .foregroundStyle(.white)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(PressScaleStyle(scale: 0.98))
         .accessibilityLabel("Play your \(String(model.year)) travel reel")
     }
 

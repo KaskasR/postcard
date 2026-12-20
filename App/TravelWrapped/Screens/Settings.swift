@@ -65,7 +65,7 @@ struct SettingsView: View {
 
                         VStack(alignment: .leading, spacing: 8) {
                             Label("Private by design", systemImage: "lock.fill").font(.headline)
-                            Text("Postcard reads only the date and location of your photos, on your phone. Photos are shown straight from your library and never uploaded. Road shapes for drives come from Apple Maps.")
+                            Text("Postcard reads only the date and location of your photos, on your phone. Photos are shown straight from your library and never uploaded. To draw road routes and sharp close-up maps for short trips, the areas you travelled are sent to Apple Maps (no photos, no account).")
                                 .font(.caption).foregroundStyle(Color.pcSecondary)
                             Button("Map & image credits") { showCredits = true }.font(.caption.weight(.semibold)).foregroundStyle(Color.pcLilac)
                         }
@@ -157,7 +157,8 @@ struct CreditsView: View {
                 Text("City Lights: NASA Earth Observatory / Joshua Stevens, Suomi NPP VIIRS data (Miguel Román, NASA GSFC), public domain.")
                 Text("Natural Relief, Pastel Atlas, Postcard Plum, Dot Matrix: made with Natural Earth data, public domain.")
                 Text("City names: GeoNames (geonames.org), CC BY 4.0.")
-                Text("Road routes and place lookup: Apple Maps.")
+                Text("Road routes, place lookup and close-up map imagery: Apple Maps. Close-ups in videos are credited “Close-up maps © Apple”.")
+                Text("Country borders: Natural Earth, public domain.")
             }
             .font(.subheadline).foregroundStyle(Color.pcSecondary)
             .padding(24)

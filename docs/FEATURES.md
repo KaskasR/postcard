@@ -1,67 +1,56 @@
-# Postcard: what's in the app (overnight build, Dec 19 2026)
+# Postcard: what's in the app (round 2, Dec 19 2026)
 
-Everything below was built and tested in the iPhone 18 Pro simulator, with both the sample year and a real scan of 891 test photos. Items marked **(extra)** go beyond your 13-point list. Each one is self-contained, so it can be removed without breaking the rest. Strike out whatever you don't want and I'll take it out.
+Everything below was built and tested: frame-by-frame renders of the video on the Mac, the full app in the iPhone 18 Pro simulator (editing, review, customise, export and Save to Photos), and 14 engine tests (`swift test`). All the extras from round 1 are kept.
 
-## Your 13 points
+## Round 2: your list
 
-| # | Ask | Where it lives | Status |
-|---|-----|----------------|--------|
-| 1 | Smooth city-to-city movement | `Globe/GlobeAnimator.swift`: eased camera that climbs for long flights and stays low for drives | Done |
-| 2 | Bigger local radius (Cupertino → SF/Carmel isn't a trip) | `TripEngine` `homeRadiusKm` (default 200 km), plus a Settings slider with Reset | Done. With real data, SF, Carmel and Santa Cruz are no longer trips at 200 km and become trips again at 50 km |
-| 3 | Photo previews when confirming | Review sheet: tap a photo for full screen; "Yes, that was me" / "Not me" | Done. The sheet now closes itself once everything is checked |
-| 4 | 3D plane, plus a car for drives | `Globe/Vehicles.swift`: plane, car and train models in the app's colours | Done |
-| 5 | Drive lines follow roads | `Services/RouteService.swift`: Apple Maps directions, cached on the phone | Done |
-| 6 | Explorable globe, every spot tappable | Globe tab: spin, pinch-zoom, tap a pin → fly-to → place page | Done |
-| 7 | Tap a spot → its photos; home split by stays | Place page: one section per stay. Photos load from your library and are never copied | Done (7 home stays in the sample, 6 with real data) |
-| 8 | Nice home page and navigation | Home: reel hero, highlights, trip carousel; floating 5-tab bar | Done |
-| 9 | UI makeover from the reference | Dark plum, glass cards, pill chips, floating tab bar (`Theme.swift`) | Done |
-| 10 | Better maps + texture setting | 6 styles: Blue Marble, Natural Relief, City Lights, Pastel Atlas (the playful one), Postcard Plum, Dot Matrix | Done. Switch in Settings or from the globe button in the reel |
-| 11 | Research + extra features | `docs/feature-research.md`, plus the extras below | Done |
-| 12 | Name "Postcard" + logo | App icon, wordmark, in-app logo, video watermark (the launch screen is still the plain system one) | Done |
-| 13 | Smooth, no bugs | Every screen tested on its own; crash fixes listed below | See "Known rough edges" |
+| Ask | What you get | Where it lives |
+|-----|--------------|----------------|
+| Home label shows the city | Home now reads "Austin", not "Texas" | `TripEngine.label(for:)` |
+| Video speed | Relaxed / Normal / Quick / Rapid, from the speed chip under the video or in Customise. Normal is about a quarter shorter than before; Rapid is roughly twice as fast. The video keeps your place when you change speed | `ReelOptions.Pace` |
+| Photo at each stop | Polaroid on arrival, now with its own toggle. Choose the photo per stop (trip → **Video photo**, or long-press a photo → **Show in video**). The chosen photo is starred. "Sometimes shows, sometimes not" was the stop being too short for the photo to load and fade in: stops with a photo now get a guaranteed hold | `Screens/Trips.swift`, `Story.swift` |
+| Edit trips after the video | **Edit trips** under the video, or the Trips tab. Swipe a trip → **Not my trip** (or long-press, or the button at the bottom of a trip). **Undo** toast for 5 s. **Removed (N)** at the bottom of the list: everything removed, including "Not me" from review, with **Restore**. Each leg has a "How did you get there?" chip (Plane / Train / Car / Boat), including the flight home. ⋯ on a stop → **Remove this stop**. Edits apply everywhere: stats, globe, passport and video | `Screens/Trips.swift`, `AppModel.swift` |
+| Review bug (a confirmed stop came back) | Fixed. Confirmed photos now count as yours in every re-analysis, a stop leaves the queue the moment you answer, and late results from an older analysis are thrown away. Tested in the simulator with two doubtful stops (yes on one, no on the other) and covered by an engine test | `TripEngine`, `AppModel.reviewQueue` |
+| Vehicles take off and land smoothly | The vehicle grows out of the stop it leaves and shrinks to nothing as it arrives (smootherstep over the first and last 20% of the leg), so it no longer stops like a crash. Checked every 0.1 s across a flight | `GlobeAnimator.growth` |
+| Date on the video | A small split-flap "departures board" (14 · MAR · 2026) whose tiles flip as days pass, with a sun or moon dial for the time of day. Toggle: **Date ticker** | `ReelHUD.swift` `DateTicker` |
+| Separate trails | Every journey draws its own line, even repeats and the way back, each bowed slightly apart. Toggle: **Separate trails** | `ReelDirector` |
+| More customisation | Customise sheet over the live preview: speed, 6 maps, 5 colour palettes (Postcard, Sunset, Lagoon, Aurora, Moonlight), 4 vehicle sets (Jetset, Toybox, Origami, Vintage), and toggles. Every palette is pastel on dark and every set uses the same soft materials, so any combination stays on theme | `Screens/ReelCustomize.swift`, `ReelOptions.swift`, `Globe/Vehicles*.swift` |
+| New-country glow | The first time the video enters a country, a spark runs both ways round its border from where you land, the outline flashes softly, then fades (about 2.5 s in all). Later visits don't light up. Toggle: **New country glow** | `Globe/CountryTrace.swift`, `Resources/borders.json` |
+| Close zoom for short trips | Short ground legs zoom in close over sharp Apple Maps imagery (satellite for Blue Marble and Relief; muted light or dark maps for the other styles). Square, feathered tiles bigger than the view, faded in by camera distance, so there's no visible circle or edge. The same imagery goes into the export. The video credits "Close-up maps © Apple" | `Globe/MapPatches.swift` |
+| Place pins on the map | "🇬🇧 London" pills pinned to the place (2D overlay, so they stay sharp at any zoom). The new place pops in, the previous one steps back, the one before fades out, so at most two are clear at once. Pins keep clear of the km counter and flip below their dot when they'd collide | `ReelDirector.overlay`, `ReelHUD` |
+| Microinteractions | Sliding tab-bar highlight with a symbol bounce and haptic, press-down on cards and buttons, count-up numbers, carousel cards that ease at the edges, a gently breathing Play button, passport stamps that "thunk" in, success haptics on export and save, staggered list entry. All respect Reduce Motion | `Theme/Components.swift` (`Motion`, `PressScaleStyle`) |
 
-## Extras: keep or remove?
+## Bugs found and fixed while testing round 2
 
-- [ ] **Passport tab (extra)**: country stamps (tap one for its places), "X of 195 countries" ring with continents, a calendar of days away, a CO₂ estimate, a "guess your km" game, and a shareable year card image.
-- [ ] **Postcard maker (extra)**: from any trip, make a flippable postcard (Classic / Retro / Minimal) with your own photo, a note and an address back, then share it as an image.
-- [ ] **Per-trip reels (extra)**: "Play trip" on any trip makes its own video. The ending card shows that trip's km, days, stops and photos. A trip with several cities in one foreign country is titled by the country ("Japan").
-- [ ] **Hero polaroids (extra)**: a photo drops onto the globe at each stop in the reel.
-- [ ] **Travel personality + highlights (extra)**: "The Globetrotter", "% of the way around the Earth", "% to the Moon" and similar cards on Home.
-- [ ] **Smart place names (extra)**: photos are named after the nearest real city (bundled list of 1,944 cities with 300k+ people), not a suburb or ward. So you get "Tokyo", not "Suginami".
-- [ ] **Received-photo detection (extra)**: photos from another camera (for example a friend's Samsung) are left out automatically or flagged for review with the reason ("Taken on another device (iPhone 13)").
-- [ ] **Train detection (extra)**: fast ground legs without an airport show as a train, with their own icon.
+- Route tubes were drawn inside out, so up close lines looked hollow and doubled. This was also behind the earlier close-zoom attempt not looking smooth.
+- Trail colours were washed out to near white (sRGB vs linear vertex colours), so palettes looked the same.
+- Scrubbing a paused video moved the globe but not the overlay.
+- Trip reels with several countries were titled by the first city; they now match the trips list ("London · Paris · Rome").
+- Stamp colours changed on every launch; the first stamp could stay invisible.
+- An old undo toast could reappear later.
 
-## Fixed during testing
+## Privacy
 
-- Crash after tapping "Not me" on a review card (an out-of-range place lookup). All place lookups are now bounds-safe.
-- "Not me" did nothing in the sample year.
-- Portrait photos spilled out of their grid cells.
-- The Passport tab was shifted left by wide continent chips.
-- The away-calendar count didn't match Home's "days away".
-- The reel preview covered its own controls; it's now a 9:16 card with the controls below it.
-- Washed-out glow and thick route lines; lines now scale with zoom.
-- Trip reels ended with whole-year stats.
-- "1 DAYS" and similar plurals.
+Settings now says that the areas you travelled are sent to Apple Maps (no photos, no account) to draw road routes and close-up maps. Credits list Apple Maps imagery and the Natural Earth borders.
 
 ## Known rough edges
 
-- Pastel Atlas looks soft when zoomed right in, because it's a low-resolution texture on purpose.
-- Home's place label shows the region ("California") rather than the city.
-- Video export takes about 10–20 s in the simulator; on a phone it should be similar or faster.
-- Road shapes need internet the first time a drive is shown. After that they're cached.
+- Pastel Atlas looks soft when zoomed right in (a low-resolution texture on purpose).
+- Close-up maps need internet the first time a video with short trips is shown. If they can't be fetched, the video still works, just softer up close. They're cached afterwards.
+- Apple's satellite imagery is a slightly lighter green than Blue Marble. The tiles are feathered, but you may notice the shift as the camera zooms in.
+- Video export takes about a minute in the simulator for a 40-second year.
 
 ## Testing on your phone
 
-1. Open `App/TravelWrapped.xcodeproj`, choose your iPhone, and press Run (signing is already set to your team).
-2. Allow **full** photo access. "Limited" only sees the photos you pick.
+1. Open `App/TravelWrapped.xcodeproj`, choose your iPhone, and press Run.
+2. Allow **full** photo access.
 3. Things to try:
-   - Settings → move "Local area" to 50 km and back. Trips should appear and disappear.
-   - Trips → any trip → Play trip → Export video → Save.
-   - Globe → tap a pin → photos per stay.
-   - Passport → tap a stamp.
-   - Settings → "Show the sample year" works without your photos.
+   - Home → Play → the speed chip, then **Customise** (try Sunset + Toybox).
+   - **Edit trips** → swipe a trip → Undo; then Removed → Restore.
+   - Open a trip → change a leg's transport → **Video photo** → Play trip.
+   - Export video → Save.
 
 ## Launch arguments (for development)
 
-`-demo` (sample year), `-tab explore|trips|passport|settings`, `-reel` (open the reel), `-review` (open the review sheet).
-Scripts: `tools/sim_run.sh` (build and run in the simulator), `tools/render_frames.sh` (dump reel frames into contact sheets on the Mac).
+`-demo` (sample year, now with two doubtful stops), `-tab explore|trips|passport|settings`, `-reel`, `-review`.
+Scripts: `tools/sim_run.sh` (simulator), `tools/render_frames.sh <outdir> [-times 1.0,2.5] [-palette sunset] [-vehicleSet toy] [-noTrails] [-noPatches] [-legs 4-7]` (video frames on the Mac), `tools/render_vehicles.sh` (vehicle set sheets).

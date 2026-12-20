@@ -124,8 +124,9 @@ struct CircleIconButton: View {
                 .frame(width: size, height: size)
                 .background(Circle().fill(filled ? Color.white : Color.pcInk.opacity(0.55)))
                 .overlay(Circle().stroke(Color.white.opacity(filled ? 0 : 0.14), lineWidth: 1))
+                .contentTransition(.symbolEffect(.replace))
         }
-        .buttonStyle(.plain)
+        .buttonStyle(PressScaleStyle(scale: 0.92))
     }
 }
 
@@ -167,6 +168,8 @@ struct StatTile: View {
                     .frame(width: 30, height: 30).background(Circle().fill(tint.opacity(0.15)))
             }
             Text(value).font(.pcDisplay(24)).monospacedDigit().lineLimit(1).minimumScaleFactor(0.6)
+                .contentTransition(.numericText())
+                .animation(Motion.select, value: value)
             Text(label).font(.system(.caption, design: .rounded, weight: .semibold)).foregroundStyle(Color.pcSecondary)
         }
         .padding(14)
@@ -179,6 +182,8 @@ struct StatTile: View {
 
 struct PCTabBar: View {
     @Binding var tab: AppModel.Tab
+    @Namespace private var selection
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     private let items: [(AppModel.Tab, String, String)] = [
         (.home, "house.fill", "Home"), (.explore, "globe.americas.fill", "Globe"),
         (.trips, "suitcase.fill", "Trips"), (.passport, "book.closed.fill", "Passport"),
@@ -189,13 +194,18 @@ struct PCTabBar: View {
             ForEach(items, id: \.0) { item in
                 let selected = tab == item.0
                 Button {
-                    withAnimation(.spring(response: 0.3, dampingFraction: 0.8)) { tab = item.0 }
+                    withAnimation(reduceMotion ? .easeOut(duration: 0.15) : .spring(response: 0.32, dampingFraction: 0.78)) { tab = item.0 }
                 } label: {
                     Image(systemName: item.1)
                         .font(.system(size: 18, weight: .semibold))
                         .foregroundStyle(selected ? Color.pcInk : Color.white.opacity(0.75))
+                        .symbolEffect(.bounce.down, value: selected && !reduceMotion)
                         .frame(width: 50, height: 50)
-                        .background(Circle().fill(selected ? Color.white : .clear))
+                        .background {
+                            if selected {
+                                Circle().fill(Color.white).matchedGeometryEffect(id: "tab", in: selection)
+                            }
+                        }
                         .contentShape(Circle())
                 }
                 .buttonStyle(.plain)
@@ -210,6 +220,7 @@ struct PCTabBar: View {
         .overlay(Capsule().stroke(Color.white.opacity(0.1), lineWidth: 1))
         .shadow(color: .black.opacity(0.4), radius: 20, y: 8)
         .padding(.horizontal, 22)
+        .sensoryFeedback(.selection, trigger: tab)
     }
 }
 
@@ -316,6 +327,38 @@ struct UndoToast: View {
                 try? await Task.sleep(for: .seconds(5))
                 if model.lastRemoved?.id == item.id { withAnimation(Motion.appear) { model.lastRemoved = nil } }
             }
+        }
+    }
+}
+
+// MARK: - Small motion pieces
+
+extension View {
+    /// Cards in a horizontal carousel ease down a touch as they slide off the edges.
+    func carouselTransition() -> some View {
+        scrollTransition(.interactive, axis: .horizontal) { content, phase in
+            content
+                .scaleEffect(phase.isIdentity ? 1 : 0.94)
+                .opacity(phase.isIdentity ? 1 : 0.75)
+        }
+    }
+}
+
+/// The Home reel's Play pill, gently breathing so it reads as "press me" without shouting.
+struct BreathingPlayPill: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    var body: some View {
+        let pill = Label("Play", systemImage: "play.fill")
+            .font(.system(.headline, design: .rounded, weight: .bold)).foregroundStyle(Color.pcInk)
+            .padding(.horizontal, 22).padding(.vertical, 12).background(Capsule().fill(Color.white))
+        if reduceMotion {
+            pill
+        } else {
+            pill.phaseAnimator([false, true]) { view, up in
+                view
+                    .scaleEffect(up ? 1.04 : 1)
+                    .shadow(color: Color.white.opacity(up ? 0.35 : 0), radius: up ? 14 : 4)
+            } animation: { _ in .easeInOut(duration: 1.6) }
         }
     }
 }

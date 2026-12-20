@@ -87,8 +87,13 @@ final class GlobeAnimator {
     }
 
     /// Sharp close-up imagery for short legs (fetched ahead of time, see `MapPatches`).
-    func addPatches(_ new: [MapPatch]) {
-        for p in new where !patches.contains(where: { $0.id == p.id }) {
+    /// Replaces the current set; only new close-ups are built.
+    func setPatches(_ images: [MapPatches.Image], emissive: Bool) {
+        let ids = Set(images.map(\.tile.key))
+        for p in patches where !ids.contains(p.id) { p.node.removeFromParentNode() }
+        patches.removeAll { !ids.contains($0.id) }
+        for img in images where !patches.contains(where: { $0.id == img.tile.key }) {
+            let p = MapPatch(img, emissive: emissive)
             patches.append(p)
             patchRoot.addChildNode(p.node)
         }
@@ -141,7 +146,10 @@ final class GlobeAnimator {
         glowMaterial.setValue(NSNumber(value: width * 2.8), forKey: "lineWidth")
 
         for trace in traces { trace.apply(t: t, altitude: cam.altitude) }
-        for p in patches { p.apply(cameraPosition: cam.position) }
+        if !patches.isEmpty {
+            let fp = MapPatches.footprint(cam)
+            for p in patches { p.apply(footprint: fp) }
+        }
 
         // Vehicle: grows out of the stop it leaves, shrinks into the one it reaches.
         for v in vehicles.values { v.isHidden = true }

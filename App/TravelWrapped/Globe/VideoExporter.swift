@@ -61,7 +61,7 @@ final class VideoExporter: @unchecked Sendable {
         // A separate scene from the on-screen preview, so the two never fight over nodes.
         let director = ReelDirector(story: story)
         let animator = GlobeAnimator(director: director, style: style)
-        animator.addPatches(patches.map { MapPatch($0, emissive: style.isEmissive) })
+        animator.setPatches(patches, emissive: style.isEmissive)
         let credit = patches.isEmpty ? nil : Self.mapsCredit
         let renderer = SCNRenderer(device: device, options: nil)
         renderer.scene = animator.scene
@@ -157,7 +157,7 @@ enum FrameDump {
         let director = ReelDirector(story: story)
         let animator = GlobeAnimator(director: director, style: style)
         let patches = args.contains("-noPatches") ? [] : await MapPatches.fetch(for: story, style: style)
-        animator.addPatches(patches.map { MapPatch($0, emissive: style.isEmissive) })
+        animator.setPatches(patches, emissive: style.isEmissive)
         let renderer = SCNRenderer(device: MTLCreateSystemDefaultDevice(), options: nil)
         renderer.scene = animator.scene
         renderer.pointOfView = animator.cameraNode

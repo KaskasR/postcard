@@ -440,4 +440,22 @@ extension TravelTimeline {
     public func visits(in trip: Trip) -> [Visit] {
         trip.visitIDs.compactMap { visit($0) }
     }
+
+    /// Every photo to set aside when the user says a trip isn't theirs: the photos of its
+    /// away stops, plus any other photo from the time away (from leaving home to getting back)
+    /// taken outside the local area, such as in-transit shots too few to make a stop. Without
+    /// those, a smaller "ghost" trip could be left behind.
+    public func photoIDsToRemove(trip: Trip, points: [PhotoPoint], homeRadiusKm: Double) -> [String] {
+        var ids = visits(in: trip).filter { $0.placeID != homePlaceID }.flatMap(\.photoIDs)
+        guard let home = homePlaceID else { return ids }
+        let center = places[home].center
+        let before = visits.filter { $0.end <= trip.start }.map(\.end).max() ?? trip.start
+        let after = visits.filter { $0.start >= trip.end }.map(\.start).min() ?? trip.end
+        let seen = Set(ids)
+        ids += points.filter {
+            $0.date > before && $0.date < after && !seen.contains($0.id)
+                && $0.coordinate.distanceKm(to: center) > homeRadiusKm
+        }.map(\.id)
+        return ids
+    }
 }

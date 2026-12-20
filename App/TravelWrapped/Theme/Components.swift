@@ -344,21 +344,4 @@ extension View {
     }
 }
 
-/// The Home reel's Play pill, gently breathing so it reads as "press me" without shouting.
-struct BreathingPlayPill: View {
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    var body: some View {
-        let pill = Label("Play", systemImage: "play.fill")
-            .font(.system(.headline, design: .rounded, weight: .bold)).foregroundStyle(Color.pcInk)
-            .padding(.horizontal, 22).padding(.vertical, 12).background(Capsule().fill(Color.white))
-        if reduceMotion {
-            pill
-        } else {
-            pill.phaseAnimator([false, true]) { view, up in
-                view
-                    .scaleEffect(up ? 1.04 : 1)
-                    .shadow(color: Color.white.opacity(up ? 0.35 : 0), radius: up ? 14 : 4)
-            } animation: { _ in .easeInOut(duration: 1.6) }
-        }
-    }
-}
+

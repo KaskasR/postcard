@@ -187,7 +187,7 @@ final class CountryTrace {
         m.blendMode = .add
         m.writesToDepthBuffer = false
         m.shaderModifiers = [.geometry: Tube.widthModifier, .fragment: traceModifier]
-        for k in ["lineWidth", "head", "level", "spark", "tick"] { m.setValue(NSNumber(value: 0), forKey: k) }
+        for k in ["lineWidth", "head", "level", "spark", "tick"] { m.setValue(NSNumber(value: Float(0)), forKey: k) }
         return m
     }
 

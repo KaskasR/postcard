@@ -16,9 +16,8 @@ import TripCore
 enum MapPatches {
     struct Tile: Hashable, Sendable {
         let rect: MKMapRect          // includes the cropped margin
+        let visible: MKMapRect       // what's draped on the globe
         let size: Int
-        let feather: SIMD4<Float>    // left, right, top, bottom (1 = feather that edge)
-        let group: Int
         static func == (a: Tile, b: Tile) -> Bool { a.key == b.key }
         func hash(into h: inout Hasher) { h.combine(key) }
         var key: String {
@@ -29,72 +28,91 @@ enum MapPatches {
     struct Image: @unchecked Sendable {
         let tile: Tile
         let image: UIImage
-        let groupCenter: simd_float3
-        let groupRadius: Float
     }
 
     /// Share of each snapshot edge cropped off (hides the logo and legal text).
     static let pad: Double = 0.06
+    /// Share of each side that fades out (must match `MapPatch.featherModifier`).
+    static let feather: Double = 0.16
+    /// At most this many close-ups per video (each is a 2048 px texture).
+    static let maxGroups = 6
 
-    /// Tiles covering every short ground leg of the story.
-    static func tiles(for story: Story) -> [(Tile, simd_float3, Float)] {
-        var groups: [MKMapRect] = []
+    /// One close-up per area of short ground legs. Each is sized from what the video camera
+    /// actually sees while it's down low over that leg (every frame's footprint, including
+    /// the tilt and the 9:16 frame), so the frame always sits inside the tile's solid core.
+    static func tiles(for story: Story) -> [Tile] {
+        let director = ReelDirector(story: story)
+        var groups: [(rect: MKMapRect, weight: Double)] = []
+        let step = 1.0 / 15
         for leg in story.legs where leg.transport != .flight && CameraTrack.baseHeight(leg) < 0.16 {
-            var coords = leg.route ?? []
-            coords += [leg.from, leg.to]
+            let window = stride(from: leg.start - 0.4, through: leg.end + 0.4, by: step).map { t in
+                (t, director.track.pose(at: t))
+            }
+            let heights = window.map { simd_length($0.1.position) - 1 }
+            guard let hMin = heights.min() else { continue }
+            // The low part of the leg: where the globe texture alone would look soft.
+            let hMax = max(hMin * 1.9, hMin + 0.005)
             var rect = MKMapRect.null
-            for c in coords {
+            var low = 0.0
+            for (k, (_, pose)) in window.enumerated() where heights[k] <= hMax {
+                guard let fp = footprint(pose) else { continue }
+                for p in fp { rect = rect.union(MKMapRect(x: p.x, y: p.y, width: 0, height: 0)) }
+                low += step
+            }
+            for c in (leg.route ?? []) + [leg.from, leg.to] {
                 let p = MKMapPoint(CLLocationCoordinate2D(latitude: c.latitude, longitude: c.longitude))
                 rect = rect.union(MKMapRect(x: p.x, y: p.y, width: 0, height: 0))
             }
-            // Square, with room around the route, and comfortably bigger than what the
-            // camera sees at this leg's height (so its edges never show).
-            let ppm = MKMapPointsPerMeterAtLatitude((leg.from.latitude + leg.to.latitude) / 2)
-            let viewKm = Double(MapPatches.visibleExtent(height: CameraTrack.baseHeight(leg))) * 6371
-            let sideKm = max(viewKm * 1.6, 60)
-            let side = max(max(rect.width, rect.height) * 1.3, sideKm * 1000 * ppm)
+            guard !rect.isNull, rect.width < MKMapSize.world.width / 4 else { continue }
+            // Square, with the frame inside the solid (unfeathered) middle.
+            let ppm = MKMapPointsPerMeterAtLatitude(MKMapPoint(x: rect.midX, y: rect.midY).coordinate.latitude)
+            let side = max(max(rect.width, rect.height) / (1 - 2 * feather) * 1.05, 60_000 * ppm)
             var square = MKMapRect(x: rect.midX - side / 2, y: rect.midY - side / 2, width: side, height: side)
+            var weight = low
             // Merge with a group it mostly overlaps (there-and-back drives, nearby hops).
             if let i = groups.firstIndex(where: { g in
-                let inter = g.intersection(square)
-                return !inter.isNull && inter.width * inter.height > 0.5 * min(g.width * g.height, square.width * square.height)
+                let inter = g.rect.intersection(square)
+                return !inter.isNull && inter.width * inter.height > 0.5 * min(g.rect.width * g.rect.height, square.width * square.height)
             }) {
-                let u = groups[i].union(square)
+                let u = groups[i].rect.union(square)
                 let s = max(u.width, u.height)
                 square = MKMapRect(x: u.midX - s / 2, y: u.midY - s / 2, width: s, height: s)
+                weight += groups[i].weight
                 groups.remove(at: i)
             }
-            groups.append(square)
+            groups.append((square, weight))
         }
-        var out: [(Tile, simd_float3, Float)] = []
-        for (g, rect) in groups.prefix(4).enumerated() {
-            let ppm = MKMapPointsPerMeterAtLatitude(MKMapPoint(x: rect.midX, y: rect.midY).coordinate.latitude)
-            let km = rect.width / ppm / 1000
-            let n = km <= 300 ? 1 : 2
-            let center = GlobeKit.vector(coordinate(MKMapPoint(x: rect.midX, y: rect.midY)))
-            // Half the side, in globe units (for the fade).
-            let radius = Float(km / 2 / 6371)
-            for i in 0..<n {
-                for j in 0..<n {
-                    let w = rect.width / Double(n), h = rect.height / Double(n)
-                    // The visible cell, grown by the margin we'll crop away again.
-                    let cell = MKMapRect(x: rect.minX + Double(i) * w, y: rect.minY + Double(j) * h, width: w, height: h)
-                    let m = w * pad / (1 - 2 * pad)
-                    let snap = cell.insetBy(dx: -m, dy: -m)
-                    let feather = SIMD4<Float>(i == 0 ? 1 : 0, i == n - 1 ? 1 : 0, j == 0 ? 1 : 0, j == n - 1 ? 1 : 0)
-                    out.append((Tile(rect: snap, size: n == 1 ? 2048 : 1536, feather: feather, group: g), center, radius))
-                }
+        // Keep the close-ups the video spends longest on.
+        return groups.sorted { $0.weight > $1.weight }.prefix(maxGroups).map { g in
+            let m = g.rect.width * pad / (1 - 2 * pad)
+            return Tile(rect: g.rect.insetBy(dx: -m, dy: -m), visible: g.rect, size: 2048)
+        }
+    }
+
+    /// Where the 9:16 video frame's corners, edge midpoints and centre land on the globe
+    /// (nil if any of them misses it, i.e. the frame shows sky).
+    static func footprint(_ pose: CameraTrack.Pose) -> [MKMapPoint]? {
+        let o = pose.position
+        let f = simd_normalize(pose.target - o)
+        let r = simd_normalize(simd_cross(f, pose.up))
+        let u = simd_cross(r, f)
+        let tanV = tan(ReelDirector.fieldOfView * .pi / 360), tanH = tanV * ReelDirector.aspect
+        var out: [MKMapPoint] = []
+        out.reserveCapacity(9)
+        let c = simd_dot(o, o) - 1
+        for sy: Float in [-1, 0, 1] {
+            for sx: Float in [-1, 0, 1] {
+                let d = simd_normalize(f + r * (sx * tanH) + u * (sy * tanV))
+                let b = simd_dot(o, d)
+                let disc = b * b - c
+                guard disc >= 0 else { return nil }
+                let t = -b - disc.squareRoot()
+                guard t > 0 else { return nil }
+                let g = GlobeKit.coordinate(o + d * t)
+                out.append(MKMapPoint(CLLocationCoordinate2D(latitude: g.latitude, longitude: g.longitude)))
             }
         }
         return out
-    }
-
-    /// Roughly how much ground (globe units, along the frame's height) the video camera
-    /// sees from a given base height, counting the tilt that stretches the far side.
-    static func visibleExtent(height h: Float) -> Float {
-        let beta = 0.18 + 0.44 * (1 - smoothstep(0.08, 1.0, h))
-        let d = h / cos(beta)
-        return 2 * tan(Float(20 * Double.pi / 180)) * d * 1.3
     }
 
     static func coordinate(_ p: MKMapPoint) -> Coordinate {
@@ -104,20 +122,32 @@ enum MapPatches {
 
     private static let memory = NSCache<NSString, UIImage>()
 
-    /// Fetches (or loads from cache) every tile for the story. Tiles that fail are skipped:
-    /// the video still works, just softer up close.
-    static func fetch(for story: Story, style: GlobeStyle, timeout: Double = 20) async -> [Image] {
+    /// Fetches (or loads from cache) every close-up for the story, all at once. Close-ups
+    /// that fail are skipped: the video still works, just softer up close.
+    static func fetch(for story: Story, style: GlobeStyle, timeout: Double = 30) async -> [Image] {
         let tiles = tiles(for: story)
         guard !tiles.isEmpty else { return [] }
-        var out: [Image] = []
-        let deadline = Date().addingTimeInterval(timeout)
-        for (tile, center, radius) in tiles {
-            guard Date() < deadline else { break }
-            if let img = await image(for: tile, style: style) {
-                out.append(Image(tile: tile, image: img, groupCenter: center, groupRadius: radius))
+        return await withTaskGroup(of: (Int, Image?).self) { group in
+            for (i, tile) in tiles.enumerated() {
+                group.addTask {
+                    let img = await withTimeout(timeout) { await image(for: tile, style: style) }
+                    return (i, img.map { Image(tile: tile, image: $0) })
+                }
             }
+            var out: [(Int, Image)] = []
+            for await (i, img) in group { if let img { out.append((i, img)) } }
+            return out.sorted { $0.0 < $1.0 }.map(\.1)
         }
-        return out
+    }
+
+    private static func withTimeout(_ seconds: Double, _ work: @escaping @Sendable () async -> UIImage?) async -> UIImage? {
+        await withTaskGroup(of: UIImage?.self) { group in
+            group.addTask { await work() }
+            group.addTask { try? await Task.sleep(for: .seconds(seconds)); return nil }
+            let first = await group.next() ?? nil
+            group.cancelAll()
+            return first
+        }
     }
 
     private static func cacheURL(_ key: String) -> URL {
@@ -172,18 +202,16 @@ enum MapPatches {
     }
 }
 
-/// One draped tile in a scene.
+/// One draped close-up in a scene.
 final class MapPatch {
     let id: String
     let node: SCNNode
     private let material: SCNMaterial
-    private let center: simd_float3
-    private let radius: Float
+    private let visible: MKMapRect
 
     init(_ img: MapPatches.Image, emissive: Bool) {
         id = img.tile.key
-        center = img.groupCenter
-        radius = img.groupRadius
+        visible = img.tile.visible
         let pad = Float(MapPatches.pad)
         let n = 48
         var verts: [SCNVector3] = [], normals: [SCNVector3] = [], uvs: [CGPoint] = []
@@ -218,9 +246,8 @@ final class MapPatch {
         m.writesToDepthBuffer = false
         m.shaderModifiers = [.fragment: Self.featherModifier]
         m.setValue(NSNumber(value: pad), forKey: "pad")
-        m.setValue(NSNumber(value: 0), forKey: "patchOpacity")
-        let f = img.tile.feather
-        m.setValue(NSValue(scnVector4: SCNVector4(f.x, f.y, f.z, f.w)), forKey: "feather")
+        m.setValue(NSNumber(value: Float(0)), forKey: "patchOpacity")
+        m.setValue(NSNumber(value: Float(MapPatches.feather)), forKey: "featherWidth")
         geo.firstMaterial = m
         material = m
         node = SCNNode(geometry: geo)
@@ -228,12 +255,26 @@ final class MapPatch {
         node.isHidden = true
     }
 
-    /// Fully there only once the patch is bigger than the view; gone well before its edges
-    /// could show. Measured from the camera to the patch, so it also works off-centre.
-    /// (`radius` is half the patch's side.)
-    func apply(cameraPosition: simd_float3) {
-        let d = simd_distance(cameraPosition, center)
-        let opacity = 1 - smoothstep(radius * 1.5, radius * 2.6, d)
+    /// How far inside the close-up the whole frame is (0 = a frame edge sits on the
+    /// close-up's edge, 0.5 = impossible); negative if part of the frame is outside it.
+    func coverage(_ footprint: [MKMapPoint]?) -> Double {
+        guard let footprint else { return -1 }
+        var m = 1.0
+        for p in footprint {
+            let u = (p.x - visible.minX) / visible.width, v = (p.y - visible.minY) / visible.height
+            m = min(m, u, 1 - u, v, 1 - v)
+        }
+        return m
+    }
+
+    /// Shown only while the entire frame is inside the close-up: fades in as the camera
+    /// comes down and the frame shrinks into it, fully there once every frame edge is inside
+    /// the solid middle. So you never see a close-up end partway across the screen.
+    func apply(footprint: [MKMapPoint]?) {
+        let m = coverage(footprint)
+        let lo = 0.0, hi = MapPatches.feather + 0.01
+        let x = min(max((m - lo) / (hi - lo), 0), 1)
+        let opacity = Float(x * x * (3 - 2 * x))
         node.isHidden = opacity < 0.005
         material.setValue(NSNumber(value: opacity), forKey: "patchOpacity")
     }
@@ -242,15 +283,13 @@ final class MapPatch {
     #pragma arguments
     float patchOpacity;
     float pad;
-    float4 feather;
+    float featherWidth;
     #pragma transparent
     #pragma body
     float2 uv = (_surface.diffuseTexcoord - float2(pad)) / (1.0 - 2.0 * pad);
-    float f = 0.16;
-    float a = mix(1.0, smoothstep(0.0, f, uv.x), feather.x)
-            * mix(1.0, smoothstep(0.0, f, 1.0 - uv.x), feather.y)
-            * mix(1.0, smoothstep(0.0, f, uv.y), feather.z)
-            * mix(1.0, smoothstep(0.0, f, 1.0 - uv.y), feather.w);
+    float f = featherWidth;
+    float a = smoothstep(0.0, f, uv.x) * smoothstep(0.0, f, 1.0 - uv.x)
+            * smoothstep(0.0, f, uv.y) * smoothstep(0.0, f, 1.0 - uv.y);
     _output.color *= a * patchOpacity;
     """
 }

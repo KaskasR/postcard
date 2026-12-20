@@ -20,6 +20,17 @@ Everything below was built and tested: frame-by-frame renders of the video on th
 | Place pins on the map | "🇬🇧 London" pills pinned to the place (2D overlay, so they stay sharp at any zoom). The new place pops in, the previous one steps back, the one before fades out, so at most two are clear at once. Pins keep clear of the km counter and flip below their dot when they'd collide | `ReelDirector.overlay`, `ReelHUD` |
 | Microinteractions | Sliding tab-bar highlight with a symbol bounce and haptic, press-down on cards and buttons, count-up numbers, carousel cards that ease at the edges, a gently breathing Play button, passport stamps that "thunk" in, success haptics on export and save, staggered list entry. All respect Reduce Motion | `Theme/Components.swift` (`Motion`, `PressScaleStyle`) |
 
+## Fixes after your phone test (round 2.1)
+
+- **Trips in "Edit trips" (from the video) couldn't be opened, nor could Removed.** The sheet had no navigation targets (the log's "no matching navigationDestination"). They now live on the editor itself, so it works in the tab and in the sheet.
+- **Removed trips really are gone.** Removing a trip now also sets aside that trip's in-transit photos, so no smaller "ghost" trip can be left behind. An engine test checks that the trip, its places and countries disappear and other trips stay. Checked in the simulator: trips, countries, days away, the globe and the video all update.
+- **The Play button's breathing animation is gone.**
+- **Globe tab customise.** The same Customise sheet (map, colours, separate trails and the video options) is on the Globe tab, shared with the video. The globe now uses your colours and draws separate trails. Changing the map style on the Globe tab also works now; before, it didn't update until a relaunch.
+- **Close-ups split across the screen.** Two causes: big close-ups were made of 4 tiles, and the fetch gave up after 20 s, so on a slow connection some tiles were missing (half detailed, half globe); and the size was an estimate. Now each close-up is one tile, sized from every frame the camera actually sees, fetched in parallel, and only shown while the whole frame is inside it. Checked frame by frame on drives and trains in four map styles.
+- **Close-ups from the old map style** could show briefly after switching styles.
+- **Same place labelled twice** (Austin → Houston → Austin showed two "Austin" pills).
+- **Log warnings:** "type for key … is switching from int to float" fixed. The rest of that log is iOS system noise (Maps/telemetry, debug dylib, sandbox) and not from Postcard. "Disk space is very low" means iCloud couldn't download your full-size photos because the phone is nearly full, so some stop photos can't show until there's space.
+
 ## Bugs found and fixed while testing round 2
 
 - Route tubes were drawn inside out, so up close lines looked hollow and doubled. This was also behind the earlier close-zoom attempt not looking smooth.

@@ -132,6 +132,8 @@ final class ReelDirector {
         guard newest >= 0 else { return overlay }
         for k in max(newest - 2, 0)...newest {
             let s = stops[k]
+            // Back where an older label still shows (Austin → Houston → Austin): one label.
+            if k < newest, ((k + 1)...newest).contains(where: { stops[$0].placeID == s.placeID }) { continue }
             let dt = t - s.appear
             var alpha = Story.ramp(dt, 0, 0.22)
             var scale = Self.spring(dt, from: 0.85)

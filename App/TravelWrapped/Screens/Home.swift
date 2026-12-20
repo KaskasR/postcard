@@ -116,7 +116,9 @@ struct HomeView: View {
                     Text("\(tl.stats.trips) trips · \(tl.stats.countries.count) countries · \(Int(story?.totalKm ?? 0).formatted()) km")
                         .font(.system(.subheadline, design: .rounded, weight: .semibold)).foregroundStyle(.white.opacity(0.8))
                     HStack {
-                        BreathingPlayPill()
+                        Label("Play", systemImage: "play.fill")
+                            .font(.system(.headline, design: .rounded, weight: .bold)).foregroundStyle(Color.pcInk)
+                            .padding(.horizontal, 22).padding(.vertical, 12).background(Capsule().fill(Color.white))
                         Spacer()
                         FlagRow(flags: trips.flatMap(\.flags).reduce(into: [String]()) { if !$0.contains($1) { $0.append($1) } })
                     }

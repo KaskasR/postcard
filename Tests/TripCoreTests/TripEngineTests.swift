@@ -200,6 +200,34 @@ struct TripEngineTests {
         #expect(after.trips.count == 1)
     }
 
+    @Test("Not my trip: the trip, its stops, countries and in-transit photos all disappear; other trips stay")
+    func removeTripLeavesNoGhost() {
+        var r = Roll()
+        r.stay(City.austin, from: (3, 1), to: (3, 13))
+        r.stay(City.houston, from: (3, 14), to: (3, 15))
+        r.stay(City.austin, from: (3, 16), to: (5, 9))
+        r.add(Coordinate(45.0, -40.0), r.date(5, 10, 3), altitude: 10_600, speed: 245)
+        r.stay(City.london, from: (5, 10), to: (5, 14))
+        r.add(Coordinate(51.0, 0.9), r.date(5, 15, 7, 30), speed: 82)
+        r.add(Coordinate(50.4, 1.8), r.date(5, 15, 8, 0), speed: 80)
+        r.stay(City.paris, from: (5, 15), to: (5, 18))
+        r.stay(City.austin, from: (5, 19), to: (5, 31))
+        let tl = r.engine.analyze(r.points)
+        #expect(tl.trips.count == 2)
+        let europe = tl.trips.first { trip in tl.visits(in: trip).contains { $0.center.distanceKm(to: City.paris) < 40 } }!
+
+        let ids = tl.photoIDsToRemove(trip: europe, points: r.points, homeRadiusKm: r.engine.config.homeRadiusKm)
+        let after = r.engine.analyze(r.points, rejectedPhotoIDs: Set(ids))
+        #expect(after.trips.count == 1)
+        #expect(after.stats.trips == 1)
+        #expect(Set(after.usedPlaceIDs).count == 2)   // Austin and Houston only
+        #expect(placeNear(after, City.london) == nil && placeNear(after, City.paris) == nil)
+        #expect(placeNear(after, City.houston) != nil)
+        // No Austin photo was touched.
+        let austinIDs = Set(r.points.filter { $0.coordinate.distanceKm(to: City.austin) < 50 }.map(\.id))
+        #expect(austinIDs.isDisjoint(with: ids))
+    }
+
     @Test("A transport the user picked survives re-analysis and wins over detection")
     func transportOverride() {
         var r = Roll()

@@ -27,8 +27,6 @@ struct TripsView: View {
     var body: some View {
         NavigationStack {
             TripEditorView(isSheet: false)
-                .navigationDestination(for: TripRoute.self) { TripDetailView(route: $0) }
-                .navigationDestination(for: RemovedBinRoute.self) { _ in RemovedBinView() }
         }
     }
 }
@@ -91,6 +89,10 @@ struct TripEditorView: View {
                 .animation(Motion.pop, value: model.lastRemoved?.id)
         }
         .toolbar(.hidden, for: .navigationBar)
+        // Destinations live here (not on the tab's stack) so the same editor also works
+        // inside the "Edit trips" sheet, which has its own NavigationStack.
+        .navigationDestination(for: TripRoute.self) { TripDetailView(route: $0) }
+        .navigationDestination(for: RemovedBinRoute.self) { _ in RemovedBinView() }
         .onAppear { shown = true }
         .sensoryFeedback(.impact(weight: .light), trigger: model.removed.count)
     }

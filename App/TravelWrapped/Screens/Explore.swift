@@ -10,22 +10,32 @@ struct ExploreView: View {
     @State private var globe: ExploreGlobe?
     @State private var selection: PlaceSelection?
     @State private var showList = false
+    @State private var showCustomize = false
 
     var body: some View {
         ZStack(alignment: .top) {
             Color.black.ignoresSafeArea()
             if let globe {
                 ExploreGlobeView(globe: globe).ignoresSafeArea()
+                    .id(ObjectIdentifier(globe))   // a new look builds a new globe: swap the view too
             }
             header
         }
-        .task(id: "\(styleRaw)-\(model.timeline?.visits.count ?? 0)-\(model.routes.count)") { build() }
+        .task(id: "\(styleRaw)-\(model.revision)-\(model.reelOptions.palette.rawValue)-\(model.reelOptions.separateTrails)") { build() }
         .sheet(item: $selection, onDismiss: { globe?.select(nil) }) { sel in
             PlaceDetailView(placeID: sel.id)
                 .presentationDetents([.fraction(0.45), .large])
                 .presentationBackgroundInteraction(.enabled(upThrough: .fraction(0.45)))
                 .presentationBackground(Color.pcInk)
                 .presentationCornerRadius(32)
+        }
+        .sheet(isPresented: $showCustomize) {
+            @Bindable var model = model
+            ReelCustomizeView(options: $model.reelOptions, styleRaw: $styleRaw, source: .year)
+                .presentationDetents([.medium, .large])
+                .presentationBackgroundInteraction(.enabled(upThrough: .medium))
+                .presentationBackground(Color.pcInk.opacity(0.97))
+                .presentationCornerRadius(30)
         }
         .sheet(isPresented: $showList) {
             PlaceListView { id in showList = false; select(id) }
@@ -37,7 +47,8 @@ struct ExploreView: View {
     private func build() {
         guard let tl = model.timeline else { return }
         let g = ExploreGlobe(timeline: tl, routes: model.routes, labels: { model.label($0) },
-                             style: GlobeStyle(rawValue: styleRaw) ?? .satellite)
+                             style: GlobeStyle(rawValue: styleRaw) ?? .satellite, options: model.reelOptions,
+                             camera: globe?.cameraState)
         g.onSelect = { id in
             Task { @MainActor in if let id { select(id) } }
         }
@@ -54,10 +65,12 @@ struct ExploreView: View {
         return HStack(spacing: 10) {
             VStack(alignment: .leading, spacing: 2) {
                 Text("Your \(String(model.year)) globe").font(.system(.headline, design: .rounded, weight: .bold))
-                Text("\(tl?.usedPlaceIDs.count ?? 0) places · \(tl?.stats.countries.count ?? 0) countries · tap a pin")
-                    .font(.caption).foregroundStyle(Color.pcSecondary)
+                Text("\(tl?.usedPlaceIDs.count ?? 0) places · \(tl?.stats.countries.count ?? 0) countries")
+                    .font(.caption).foregroundStyle(Color.pcSecondary).lineLimit(1)
             }
             Spacer()
+            CircleIconButton(systemName: "slider.horizontal.3") { showCustomize = true }
+                .accessibilityLabel("Customise")
             CircleIconButton(systemName: "list.bullet") { showList = true }
             CircleIconButton(systemName: "house.fill") {
                 if let h = tl?.homePlaceID { select(h) }

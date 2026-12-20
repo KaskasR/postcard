@@ -46,6 +46,7 @@ struct ReelPlayerView: View {
     @State private var photos: [String: UIImage] = [:]
     @State private var patches: [MapPatches.Image] = []
     @State private var patchesStyle: GlobeStyle?
+    @State private var patchesStory = UUID()
     @State private var sceneID = UUID()
     @State private var exportProgress: Double?
     @State private var exportStage = ""
@@ -94,7 +95,7 @@ struct ReelPlayerView: View {
         }
         .task { rebuild(restart: true) }
         .onChange(of: options) { _, new in
-            ReelOptions.current = new
+            model.reelOptions = new
             rebuild()
         }
         .onChange(of: model.revision) { _, _ in rebuild() }
@@ -135,16 +136,22 @@ struct ReelPlayerView: View {
         if restart { clock = PlaybackClock(duration: story.duration); clock.restart() } else { clock.setDuration(story.duration) }
         sceneID = UUID()
         Task { photos = await Self.loadPhotos(story) }
-        if patchesStyle != style || patches.isEmpty { loadPatches() }
+        // The close-ups depend on the camera path (speed, trails), so re-plan them. Tiles
+        // already fetched come straight from the cache.
+        loadPatches()
     }
 
     private func loadPatches() {
         guard let story = director?.story else { return }
         let style = self.style
+        // Never show another map style's close-ups while the new ones load.
+        if patchesStyle != style { patches = [] }
         patchesStyle = style
+        patchesStory = story.id
         Task {
             let imgs = await MapPatches.fetch(for: story, style: style)
-            if style == self.style { patches = imgs }
+            // Ignore a slow fetch for an older version of the video.
+            if style == self.style, patchesStory == story.id { patches = imgs }
         }
     }
 
@@ -340,12 +347,12 @@ struct GlobePreview: UIViewRepresentable {
         view.preferredFramesPerSecond = 60
         view.antialiasingMode = .multisampling4X
         view.backgroundColor = .black
-        context.coordinator.animator.addPatches(patches.map { MapPatch($0, emissive: style.isEmissive) })
+        context.coordinator.animator.setPatches(patches, emissive: style.isEmissive)
         context.coordinator.animator.apply(t: clock.t())
         return view
     }
 
     func updateUIView(_ view: SCNView, context: Context) {
-        context.coordinator.animator.addPatches(patches.map { MapPatch($0, emissive: style.isEmissive) })
+        context.coordinator.animator.setPatches(patches, emissive: style.isEmissive)
     }
 }

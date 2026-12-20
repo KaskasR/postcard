@@ -35,7 +35,14 @@ final class ExploreGlobe: NSObject, SCNSceneRendererDelegate {
     private var interacting = false
     private let lock = NSLock()
 
-    init(timeline: TravelTimeline, routes: [Int: [Coordinate]], labels: (Int) -> String, style: GlobeStyle) {
+    /// Where the camera is, so rebuilding the globe (new colours, trails or map) keeps the view.
+    var cameraState: (lat: Double, lon: Double, distance: Double) {
+        lock.lock(); defer { lock.unlock() }
+        return (lat, lon, distance)
+    }
+
+    init(timeline: TravelTimeline, routes: [Int: [Coordinate]], labels: (Int) -> String, style: GlobeStyle,
+         options: ReelOptions = .current, camera: (lat: Double, lon: Double, distance: Double)? = nil) {
         super.init()
         scene.background.contents = GlobeKit.starfield
         scene.rootNode.addChildNode(GlobeKit.makeEarth(style: style))
@@ -45,12 +52,27 @@ final class ExploreGlobe: NSObject, SCNSceneRendererDelegate {
         cameraNode.camera?.fieldOfView = 44
         scene.rootNode.addChildNode(cameraNode)
 
-        // Routes.
+        // Routes. With separate trails on (as in the video), every journey gets its own line:
+        // repeat flights and the way back bow out to their own side, drives run in lanes.
+        var pairCounts: [String: Int] = [:]
         for leg in timeline.legs {
-            let path = leg.transport == .flight
-                ? GlobePath.flight(from: leg.from, to: leg.to, km: leg.distanceKm)
-                : GlobePath.ground(from: leg.from, to: leg.to, route: routes[leg.id], hop: leg.transport == .boat)
-            let (c0, c1) = GlobeAnimator.colors(for: leg.transport)
+            let a = timeline.visit(leg.fromVisitID)?.placeID ?? -1, b = timeline.visit(leg.toVisitID)?.placeID ?? -2
+            let pair = [a, b].sorted().map(String.init).joined(separator: "-")
+            let index = pairCounts[pair, default: 0]
+            pairCounts[pair] = index + 1
+            if !options.separateTrails && index > 0 { continue }   // one line per route is enough
+            let trails = options.separateTrails
+            let path: GlobePath
+            if leg.transport == .flight {
+                path = GlobePath.flight(from: leg.from, to: leg.to, km: leg.distanceKm,
+                                        bow: trails ? 0.045 + 0.04 * Float(index) : 0)
+            } else {
+                let base = min(max(2.1 * Float(leg.distanceKm) / 6371, 0.016), 1.2)
+                let lane = 2.4 * GlobeAnimator.lineWidth(altitude: base)
+                path = GlobePath.ground(from: leg.from, to: leg.to, route: routes[leg.id],
+                                        offset: trails ? lane * (0.6 + Float(index)) : 0, hop: leg.transport == .boat)
+            }
+            let (c0, c1) = options.palette.colors(for: leg.transport)
             let core = SCNNode(geometry: Tube.geometry(path.points, radius: 0, sides: 6, startColor: c0, endColor: c1))
             core.geometry?.firstMaterial = coreMaterial
             let glow = SCNNode(geometry: Tube.geometry(path.points, radius: 0, sides: 8, startColor: c0, endColor: c1))
@@ -80,7 +102,9 @@ final class ExploreGlobe: NSObject, SCNSceneRendererDelegate {
             scene.rootNode.addChildNode(labelNode)
             labelNodes[id] = labelNode
         }
-        if let homeID = home, let c = pins.first(where: { $0.placeID == homeID })?.coordinate {
+        if let camera {
+            lat = camera.lat; lon = camera.lon; distance = camera.distance
+        } else if let homeID = home, let c = pins.first(where: { $0.placeID == homeID })?.coordinate {
             lat = max(min(c.latitude - 8, 70), -70); lon = c.longitude
         }
         updateCamera()

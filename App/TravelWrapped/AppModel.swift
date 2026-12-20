@@ -34,6 +34,11 @@ final class AppModel {
     /// Photos rejected before the removed-items bin existed (kept for old saves).
     private var legacyRejected: Set<String> = []
     private(set) var confirmedPhotos: Set<String> = []
+    /// The look of the globe and the videos (map style is stored separately). Shared by the
+    /// Globe tab and the video player, so a change in one shows in the other.
+    var reelOptions: ReelOptions = .current {
+        didSet { if reelOptions != oldValue { ReelOptions.current = reelOptions } }
+    }
     /// Trips and stops the user removed ("Not my trip", "Not me"). Restorable.
     private(set) var removed: [RemovedItem] = []
     /// The user's own choice of transport per leg (keyed by `Leg.key`).
@@ -199,9 +204,9 @@ final class AppModel {
         guard let tl = timeline else { return }
         let away = tl.visits(in: trip).filter { $0.placeID != tl.homePlaceID }
         let summary = Insights.trips(tl) { label($0) }.first { $0.trip.id == trip.id }
+        let ids = tl.photoIDsToRemove(trip: trip, points: points, homeRadiusKm: homeRadiusKm)
         remove(kind: .trip, title: summary?.title ?? away.first.map { label($0.placeID) } ?? "Trip",
-               flag: summary?.flags.first, start: trip.start, end: trip.end,
-               photoIDs: away.flatMap(\.photoIDs))
+               flag: summary?.flags.first, start: trip.start, end: trip.end, photoIDs: ids)
     }
 
     /// Takes one stop out of a trip.

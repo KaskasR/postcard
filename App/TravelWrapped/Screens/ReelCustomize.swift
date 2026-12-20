@@ -62,13 +62,13 @@ struct ReelCustomizeView: View {
                         }
                     }
 
-                    section("On the video") {
+                    section("Extras") {
                         VStack(spacing: 0) {
                             toggle("Photo at each stop", "A polaroid pops up when you arrive", "photo.fill", $options.showPhotos)
                             divider
                             toggle("Date ticker", "A little flip calendar that runs with the trip", "calendar", $options.showDate)
                             divider
-                            toggle("Separate trails", "Every journey draws its own line, even repeats", "point.topleft.down.to.point.bottomright.curvepath.fill", $options.separateTrails)
+                            toggle("Separate trails", "Every journey gets its own line, on the globe and in videos", "point.topleft.down.to.point.bottomright.curvepath.fill", $options.separateTrails)
                             divider
                             toggle("New country glow", "Borders light up the first time you enter a country", "sparkles", $options.countryGlow)
                         }

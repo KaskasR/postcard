@@ -36,6 +36,8 @@ struct Story {
         var arrivalTime: Double { start + duration }
     }
 
+    /// Fresh for every build, so async work can tell which version of the video it was for.
+    let id = UUID()
     let title: String
     let legs: [StoryLeg]
     let stats: YearStats

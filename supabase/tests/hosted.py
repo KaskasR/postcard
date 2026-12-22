@@ -103,6 +103,24 @@ try:
     s, r = req("POST", "/rest/v1/rpc/are_friends", {"a": A, "b": C}, token=TB); check("private helpers not exposed", s >= 400, r)
     s, r = req("GET", "/rest/v1/reports", token=TB); check("B: can't read reports", s >= 400 or r == [], r)
     s, r = req("POST", "/rest/v1/rpc/redeem_invite", {"p_token": "0" * 64}, token=TB); check("B: fake invite", s >= 400, r)
+    # Trip guides: places on the postcard, search and saves.
+    stops = [{"position": 0, "name": "Time Out Market", "category": "food", "city": "Lisbon", "lat": 38.707, "lng": -9.146,
+              "rating": "loved", "tip": "go early", "visited_at": "2026-12-02T12:00:00Z", "photo_id": PH},
+             {"position": 1, "name": "Miradouro", "category": "sight", "city": "Lisbon", "lat": 38.716, "lng": -9.131, "visited_at": "2026-12-02T18:00:00Z"}]
+    s, r = req("POST", "/rest/v1/rpc/set_stops", {"p_postcard": P, "p_stops": stops}, token=TA); check("A adds places to own postcard", s == 200 and len(r.get("stops", [])) == 2, r)
+    s, r = req("POST", "/rest/v1/rpc/set_stops", {"p_postcard": P, "p_stops": stops}, token=TB); check("B: add places to A's postcard", s >= 400, r)
+    s, r = req("POST", "/rest/v1/rpc/set_stops", {"p_postcard": P, "p_stops": stops}, token=TC); check("C: add places to A's postcard", s >= 400, r)
+    s, r = req("POST", "/rest/v1/rpc/search_places", {"p_query": "lisbon"}, token=TC); check("friend C finds A's places", s == 200 and len(r) == 2, r)
+    s, r = req("POST", "/rest/v1/rpc/search_places", {"p_query": "lisbon"}, token=TB); check("B: search finds nothing of A's", r == [], r)
+    s, r = req("GET", "/rest/v1/stops", token=TB); check("B: read places via REST", r == [] or s >= 400, r)
+    s, r = req("POST", "/rest/v1/stops", {"id": str(uuid.uuid4()), "postcard_id": P, "author_id": A, "position": 9, "name": "x", "category": "food", "lat": 0, "lng": 0, "visited_at": "2026-01-01"}, token=TB)
+    check("B: insert a place directly", s >= 400, r)
+    s, sid = req("POST", "/rest/v1/rpc/search_places", {"p_query": "time out"}, token=TC); sid = sid[0]["id"] if s == 200 and sid else None
+    s, r = req("POST", "/rest/v1/rpc/save_stop", {"p_stop": sid, "p_saved": True}, token=TC); check("C saves A's place", s in (200, 204), r)
+    s, r = req("POST", "/rest/v1/rpc/my_saved_stops", {}, token=TC); check("C's saved list has it", s == 200 and len(r) == 1 and r[0]["name"] == "Time Out Market", r)
+    s, r = req("POST", "/rest/v1/rpc/save_stop", {"p_stop": sid, "p_saved": True}, token=TB); check("B: save A's place", s >= 400, r)
+    s, r = req("GET", "/rest/v1/saved_stops", token=TA); check("A can't see who saved", r == [] or s >= 400, r)
+    s, r = req("POST", "/rest/v1/rpc/search_places", {"p_query": "lisbon"}); check("anon: search places", s >= 400, r)
     # Signed out (publishable key only).
     s, r = req("GET", "/rest/v1/postcards"); check("anon: postcards", s >= 400 or r == [], r)
     s, r = req("GET", "/rest/v1/profiles"); check("anon: profiles", s >= 400 or r == [], r)

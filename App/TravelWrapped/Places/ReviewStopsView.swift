@@ -59,6 +59,7 @@ struct ReviewStopsView: View {
     @State private var filter = Filter.all
     @State private var searching: StopEntry?
     @State private var shown = false
+    @State private var sharing = false
 
     enum Filter: String, CaseIterable { case all = "All", check = "To check", matched = "Matched" }
 
@@ -105,7 +106,7 @@ struct ReviewStopsView: View {
                     }
                     privacyNote
                 }
-                .padding(.horizontal, 16).padding(.top, 60).padding(.bottom, 60)
+                .padding(.horizontal, 16).padding(.top, 60).padding(.bottom, 120)
             }
             .scrollIndicators(.hidden)
             .scrollDismissesKeyboard(.interactively)
@@ -115,7 +116,9 @@ struct ReviewStopsView: View {
                 .accessibilityLabel("Back")
                 .padding(.leading, 18).padding(.top, 4)
         }
+        .overlay(alignment: .bottom) { shareBar }
         .toolbar(.hidden, for: .navigationBar)
+        .sheet(isPresented: $sharing) { PostGuideView(title: title, entries: detective.entries) }
         .sheet(item: $searching) { entry in
             PlaceSearchSheet(entry: entry) { place in detective.confirm(entry.id, place: place) }
                 .presentationDetents([.medium, .large])
@@ -173,6 +176,24 @@ struct ReviewStopsView: View {
         .pcCard(radius: 24)
         .animation(Motion.select, value: detective.autoCount)
         .animation(Motion.select, value: detective.isWorking)
+    }
+
+    private var settledCount: Int { detective.entries.filter { $0.isSettled && $0.place != nil }.count }
+
+    @ViewBuilder private var shareBar: some View {
+        if !detective.isWorking && settledCount > 0 {
+            Button { sharing = true } label: {
+                HStack(spacing: 10) {
+                    PMIcon(kind: .postcard, size: 20, color: .pcInk)
+                    Text("Share \(settledCount) places as a guide")
+                }
+                .frame(maxWidth: .infinity)
+            }
+            .buttonStyle(PCPrimaryButtonStyle())
+            .padding(.horizontal, 20).padding(.bottom, 8).padding(.top, 16)
+            .background(LinearGradient(colors: [Color.pcInk.opacity(0), Color.pcInk], startPoint: .top, endPoint: .center).ignoresSafeArea())
+            .transition(.move(edge: .bottom).combined(with: .opacity))
+        }
     }
 
     private var privacyNote: some View {

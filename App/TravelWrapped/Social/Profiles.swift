@@ -226,6 +226,8 @@ struct FriendProfileView: View {
 
 struct PostcardDetailView: View {
     let postcard: Postcard
+    /// A place to show first (opening a guide from search).
+    var focusStop: UUID? = nil
     @Environment(SocialStore.self) private var social
     @Environment(\.dismiss) private var dismiss
     @State private var selected: UUID?
@@ -234,6 +236,8 @@ struct PostcardDetailView: View {
     @State private var confirmDelete = false
     @State private var picking = false
     @State private var position: MapCameraPosition = .automatic
+    @State private var stopSelected: UUID?
+    @StateObject private var player = GuidePlayer()
 
     private var live: Postcard { social.feed.first { $0.id == postcard.id } ?? social.myPostcards.first { $0.id == postcard.id } ?? postcard }
     private var author: Profile? { social.profile(postcard.authorID) }
@@ -244,10 +248,18 @@ struct PostcardDetailView: View {
             PCBackground()
             ScrollView {
                 VStack(alignment: .leading, spacing: 18) {
-                    map
+                    if live.isGuide {
+                        GuideMap(postcard: live, selected: $stopSelected, position: $position)
+                            .overlay(alignment: .bottomTrailing) { playButton }
+                    } else {
+                        map
+                    }
                     VStack(alignment: .leading, spacing: 6) {
                         HStack(spacing: 8) {
                             KindBadge(kind: postcard.kind)
+                            if live.isGuide {
+                                Text("GUIDE · \(live.stops.count) PLACES").font(.pcLabel).tracking(1.1).foregroundStyle(Color.pcLime)
+                            }
                             Text(postcard.startDate.pcRange(to: postcard.endDate)).font(.caption.weight(.semibold)).foregroundStyle(Color.pcSecondary)
                         }
                         Text(postcard.title).font(.pcDisplay(28))
@@ -264,7 +276,11 @@ struct PostcardDetailView: View {
                             .padding(.top, 4)
                         }
                     }
-                    photos
+                    if live.isGuide {
+                        GuideStopsSection(postcard: live, selected: $stopSelected) { s in focus(s) }
+                    } else {
+                        photos
+                    }
                     reactions
                     repliesSection
                 }
@@ -287,8 +303,36 @@ struct PostcardDetailView: View {
         } message: { Text("It's removed for everyone, photos included. This can't be undone.") }
         .task {
             social.markSeen(postcard)
+            if live.isGuide { position = .around(live.stops) }
+            if let focusStop, stopSelected == nil { try? await Task.sleep(for: .milliseconds(400)); stopSelected = focusStop }
             replies = await social.replies(postcard)
         }
+        .onChange(of: stopSelected) { _, id in
+            if let id, let s = live.stops.first(where: { $0.id == id }) { withAnimation(.easeInOut(duration: 1.1)) { position = .close(s) } }
+        }
+        .onDisappear { player.stop() }
+    }
+
+    private func focus(_ s: GuideStop) {
+        player.stop()
+        withAnimation(Motion.select) { stopSelected = s.id }
+    }
+
+    private var playButton: some View {
+        Button {
+            player.toggle(live, select: { s in withAnimation(Motion.select) { stopSelected = s.id } },
+                          done: { withAnimation(.easeInOut(duration: 1.2)) { stopSelected = nil; position = .around(live.stops) } })
+        } label: {
+            HStack(spacing: 6) {
+                Image(systemName: player.playing ? "pause.fill" : "play.fill").font(.system(size: 13, weight: .bold))
+                Text(player.playing ? "Pause" : "Play the trip").font(.system(.subheadline, design: .rounded, weight: .bold))
+            }
+            .foregroundStyle(Color.pcInk)
+            .padding(.horizontal, 14).frame(height: 40)
+            .background(Capsule().fill(Color.pcLime))
+        }
+        .buttonStyle(PressScaleStyle())
+        .padding(12)
     }
 
     private var map: some View {

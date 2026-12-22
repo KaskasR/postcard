@@ -10,10 +10,11 @@ struct YouView: View {
     }
     @AppStorage("youPage") private var page: Page = .postcards
     @Namespace private var ns
+    @State private var pushed = false
 
     var body: some View {
         VStack(spacing: 0) {
-            switcher
+            if !pushed { switcher.transition(.move(edge: .top).combined(with: .opacity)) }
             Group {
                 switch page {
                 case .postcards: MyPostcardsView()
@@ -24,6 +25,9 @@ struct YouView: View {
             .frame(maxHeight: .infinity)
         }
         .background(PCBackground())
+        // A screen pushed inside a page has its own back button: the switch steps out of the way.
+        .onPreferenceChange(YouDepthKey.self) { depth in withAnimation(Motion.select) { pushed = depth > 0 } }
+        .onChange(of: page) { _, _ in pushed = false }
     }
 
     private var switcher: some View {
@@ -55,6 +59,12 @@ struct YouView: View {
     }
 }
 
+/// How deep the page under the You switch has navigated (0 = its top screen).
+struct YouDepthKey: PreferenceKey {
+    static let defaultValue = 0
+    static func reduce(value: inout Int, nextValue: () -> Int) { value = max(value, nextValue()) }
+}
+
 /// Your passport page and every postcard you've sent.
 struct MyPostcardsView: View {
     @Environment(SocialStore.self) private var social
@@ -76,7 +86,7 @@ struct MyPostcardsView: View {
                                 .accessibilityHint("Edit your passport")
                             HStack(spacing: 10) {
                                 Button { composing = .week } label: {
-                                    Label { Text("New postcard") } icon: { PMIcon(kind: .postcard, size: 18, color: .pcInk) }
+                                    Label { Text("Post").lineLimit(1) } icon: { PMIcon(kind: .postcard, size: 18, color: .pcInk) }
                                 }
                                 .buttonStyle(PCPrimaryButtonStyle())
                                 Button { editing = true } label: { Text("Edit") }
@@ -84,6 +94,9 @@ struct MyPostcardsView: View {
                                 Button { path.append(SocialRoute.friends) } label: { PMIcon(kind: .friends, size: 20) }
                                     .buttonStyle(PCSecondaryButtonStyle())
                                     .accessibilityLabel("Friends")
+                                Button { path.append(SocialRoute.places) } label: { PMIcon(kind: .save, size: 20) }
+                                    .buttonStyle(PCSecondaryButtonStyle())
+                                    .accessibilityLabel("Saved places")
                             }
                             SectionHeader(title: social.myPostcards.isEmpty ? "Your postcards" : "Your postcards · \(social.myPostcards.count)")
                             if social.myPostcards.isEmpty {
@@ -106,6 +119,7 @@ struct MyPostcardsView: View {
             .toolbar(.hidden, for: .navigationBar)
             .modifier(SocialDestinations())
         }
+        .preference(key: YouDepthKey.self, value: path.count)
         .sheet(item: $composing) { ComposerView(startKind: $0) }
         .sheet(isPresented: $editing) {
             NavigationStack {

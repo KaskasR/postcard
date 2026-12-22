@@ -43,6 +43,9 @@ protocol SocialService: Sendable {
     func report(postcard: UUID?, user: UUID?, reason: String) async throws
 
     func imageURLs(paths: [String]) async throws -> [String: URL]
+    func saveStop(_ stop: UUID, saved: Bool) async throws
+    func savedStops() async throws -> [PlaceResult]
+    func searchPlaces(_ query: String) async throws -> [PlaceResult]
     func deleteAccount() async throws
 }
 
@@ -179,9 +182,30 @@ struct SupabaseService: SocialService {
                 let p_id: String, p_kind: String, p_title: String, p_caption: String, p_place: String
                 let p_start: Date, p_end: Date, p_photos: [PhotoBody]
             }
-            return try await client.rpc("create_postcard", B(p_id: pid, p_kind: draft.kind.rawValue, p_title: draft.title,
+            let card = try await client.rpc("create_postcard", B(p_id: pid, p_kind: draft.kind.rawValue, p_title: draft.title,
                                                               p_caption: draft.caption, p_place: draft.place,
                                                               p_start: start, p_end: end, p_photos: photos), as: Postcard.self)
+            guard !draft.stops.isEmpty else { return card }
+            struct StopBody: Encodable {
+                let position: Int, name: String, category: String, city: String, lat: Double, lng: Double
+                let rating: String?, tip: String, visited_at: Date, photo_id: String?
+            }
+            struct SB: Encodable { let p_postcard: String; let p_stops: [StopBody] }
+            let body = draft.stops.prefix(100).enumerated().map { i, st in
+                StopBody(position: i, name: String(st.name.prefix(80)), category: st.category.rawValue, city: String(st.city.prefix(60)),
+                         lat: st.lat, lng: st.lng, rating: st.rating?.rawValue, tip: String(st.tip.prefix(200)), visited_at: st.visitedAt,
+                         photo_id: st.photoIndex.flatMap { photos.indices.contains($0) ? photos[$0].id : nil })
+            }
+            do {
+                return try await client.rpc("set_stops", SB(p_postcard: pid, p_stops: body), as: Postcard.self)
+            } catch {
+                // The postcard went up but its places didn't: take it down so nothing is half-posted.
+                if let paths = try? await client.rpc("delete_postcard", ["p_id": pid], as: [String].self) {
+                    try? await client.removeObjects(bucket: Self.bucket, paths: paths)
+                }
+                uploaded = []
+                throw error
+            }
         } catch {
             // Never leave half a postcard behind.
             try? await client.removeObjects(bucket: Self.bucket, paths: uploaded)
@@ -240,6 +264,15 @@ struct SupabaseService: SocialService {
 
     func imageURLs(paths: [String]) async throws -> [String: URL] {
         try await client.signedURLs(bucket: Self.bucket, paths: paths)
+    }
+
+    func saveStop(_ stop: UUID, saved: Bool) async throws {
+        struct B: Encodable { let p_stop: UUID; let p_saved: Bool }
+        try await client.rpcVoid("save_stop", B(p_stop: stop, p_saved: saved))
+    }
+    func savedStops() async throws -> [PlaceResult] { try await client.rpc("my_saved_stops", [String: String](), as: [PlaceResult].self) }
+    func searchPlaces(_ query: String) async throws -> [PlaceResult] {
+        try await client.rpc("search_places", ["p_query": query], as: [PlaceResult].self)
     }
 
     func deleteAccount() async throws {

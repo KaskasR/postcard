@@ -8,7 +8,7 @@ PSQL=(/opt/homebrew/opt/postgresql@16/bin/psql -h $S -p $PORT -U postgres -v ON_
 $PSQL -c "drop database if exists pc_test" -c "create database pc_test" >/dev/null
 DB=($PSQL -d pc_test)
 $DB -f $DIR/shim.sql >/dev/null || { echo "shim failed"; exit 1; }
-$DB -f $DIR/../migrations/0001_social.sql >/dev/null || { echo "MIGRATION FAILED"; exit 1; }
+for m in $DIR/../migrations/*.sql; do $DB -f $m >/dev/null || { echo "MIGRATION FAILED: $m"; exit 1; }; done
 A=00000000-0000-0000-0000-00000000000a; B=00000000-0000-0000-0000-00000000000b; C=00000000-0000-0000-0000-00000000000c
 P1=11111111-1111-1111-1111-111111111111; PH=22222222-2222-2222-2222-222222222222
 $DB -c "insert into auth.users(id) values ('$A'),('$B'),('$C')" >/dev/null
@@ -89,11 +89,33 @@ expect_empty "B: A's photo file hidden after block" $B "select * from storage.ob
 expect_value "B: can't find A after block" $B "select send_friend_request('alice')" not_found
 expect_empty "B's reaction removed by block" $A "select * from reactions where user_id='$B'"
 expect_empty "B: can't see who blocked them" $B "select * from blocks"
+# --- Trip guides: places on a postcard.
+S1='[{"position":0,"name":"Time Out Market","category":"food","city":"Lisbon","lat":38.707,"lng":-9.146,"rating":"loved","tip":"go early","visited_at":"2026-12-02T12:00:00Z","photo_id":"'$PH'"},{"position":1,"name":"Miradouro","category":"sight","city":"Lisbon","lat":38.716,"lng":-9.131,"visited_at":"2026-12-02T18:00:00Z"}]'
+expect_value "A adds places to own postcard" $A "select jsonb_array_length(set_stops('$P1','$S1'::jsonb)->'stops')" 2
+expect_error "C can't add places to A's postcard" $C "select set_stops('$P1','$S1'::jsonb)"
+expect_error "B can't add places to A's postcard" $B "select set_stops('$P1','$S1'::jsonb)"
+expect_error "B: insert a stop directly" $B "insert into stops(id,postcard_id,author_id,position,name,category,lat,lng,visited_at) values(gen_random_uuid(),'$P1','$B',5,'x','food',0,0,now())"
+expect_error "A: bad category refused" $A "select set_stops('$P1','[{\"position\":0,\"name\":\"x\",\"category\":\"<script>\",\"lat\":1,\"lng\":1,\"visited_at\":\"2026-12-02T12:00:00Z\"}]'::jsonb)"
+expect_value "friend C sees A's places in the feed" $C "select jsonb_array_length((select f->'stops' from feed() f limit 1))" 2
+expect_empty "B: A's places" $B "select * from stops"
+expect_value "C finds Lisbon places" $C "select count(*) from search_places('lisbon')" 2
+expect_value "C search: % wildcard is literal" $C "select count(*) from search_places('%%')" 0
+expect_empty "B: search finds nothing of A's" $B "select * from search_places('lisbon')"
+SID=$(as $A "select id from stops where position=0" | tail -1)
+expect_value "C saves a place" $C "select save_stop('$SID', true); select count(*) from my_saved_stops()" 1
+expect_value "save shows as saved" $C "select (select s from search_places('time out') s limit 1)->>'saved'" true
+expect_error "B can't save A's place" $B "select save_stop('$SID', true)"
+expect_empty "A can't read C's saved list" $A "select * from saved_stops"
+expect_value "C unsaves" $C "select save_stop('$SID', false); select count(*) from my_saved_stops()" 0
+expect_value "C saves again" $C "select save_stop('$SID', true); select count(*) from my_saved_stops()" 1
+expect_value "A deletes a postcard's places with it" $A "select count(*) from stops where postcard_id='$P1'" 2
 # --- Signed out / anonymous key gets nothing.
 expect_error "anon: read postcards" anon "select * from postcards"
 expect_error "anon: call feed" anon "select * from feed()"
 expect_error "anon: send request" anon "select send_friend_request('alice')"
 expect_error "anon: read profiles" anon "select * from profiles"
+expect_error "anon: read places" anon "select * from stops"
+expect_error "anon: search places" anon "select * from search_places('lisbon')"
 # --- Neighbourhood-only rounding happens on the server too.
 P2=44444444-4444-4444-4444-444444444444; PH2=55555555-5555-5555-5555-555555555555
 expect_value "neighbourhood pin stored rounded" $C "select (create_postcard('$P2','today','x','','','2026-12-01','2026-12-01','[{\"id\":\"$PH2\",\"lat\":40.712776,\"lng\":-74.005974,\"precise\":false,\"taken_at\":\"2026-12-01T10:00:00Z\",\"width\":10,\"height\":10,\"position\":0}]'::jsonb))->'photos'->0->>'lat'" 40.71
@@ -101,6 +123,9 @@ expect_value "neighbourhood pin stored rounded" $C "select (create_postcard('$P2
 expect_value "C can report" $C "select report_content('$P1','','spam'); select 'ok'" ok
 expect_error "C can't read reports" $C "select * from reports"
 # --- Account deletion removes everything.
+expect_value "C blocks A" $C "select block_user('$A'); select 'ok'" ok
+expect_empty "after block: A's places gone from C's search" $C "select * from search_places('lisbon')"
+expect_empty "after block: A's place gone from C's saved list" $C "select * from my_saved_stops()"
 expect_value "C deletes account" $C "select delete_my_account(); select 'ok'" ok
 expect_value "C's data is gone" $A "select (select count(*) from profiles where id='$C') + (select count(*) from postcards where author_id='$C')" 0
 # --- Catalog guards: must all be empty.

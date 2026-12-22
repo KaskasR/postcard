@@ -29,6 +29,9 @@ final class SocialStore {
     private(set) var feedEnd = false
     private(set) var myPostcards: [Postcard] = []
     private(set) var activity: [ActivityItem] = []
+    private(set) var saved: [PlaceResult] = []
+    /// Stops saved on this run, so a heart stays filled everywhere the same place shows.
+    private(set) var savedIDs: Set<UUID> = []
     private(set) var loadingFeed = false
     private(set) var posting = false
     var lastError: String?
@@ -133,7 +136,7 @@ final class SocialStore {
     }
 
     private func clear() {
-        me = nil; friends = []; incoming = []; outgoing = []; feed = []; myPostcards = []; activity = []
+        me = nil; friends = []; incoming = []; outgoing = []; feed = []; myPostcards = []; activity = []; saved = []; savedIDs = []
         ImageStore.shared.clearMemory()
     }
 
@@ -260,6 +263,7 @@ final class SocialStore {
         await refreshFeed()
         await refreshMine()
         await refreshActivity()
+        await refreshSaved()
     }
 
     func refreshFeed() async {
@@ -297,6 +301,38 @@ final class SocialStore {
         if user == me?.id { return myPostcards }
         return (try? await service?.postcards(of: user, before: nil, limit: 60)) ?? feed.filter { $0.authorID == user }
     }
+
+    // MARK: Guides
+
+    func isSaved(_ stop: GuideStop) -> Bool { savedIDs.contains(stop.id) }
+
+    func refreshSaved() async {
+        guard let service, phase == .ready else { return }
+        if let list = try? await service.savedStops() { saved = list; savedIDs = Set(list.map(\.id)) }
+    }
+
+    /// Saves or unsaves a friend's place, showing the change at once and undoing it if the server says no.
+    func toggleSave(_ stop: GuideStop) async {
+        guard let service else { return }
+        let now = !savedIDs.contains(stop.id)
+        if now { savedIDs.insert(stop.id) } else { savedIDs.remove(stop.id); saved.removeAll { $0.id == stop.id } }
+        do {
+            try await service.saveStop(stop.id, saved: now)
+            if now { await refreshSaved() }
+            toast = now ? "Saved to your places" : nil
+        } catch {
+            if now { savedIDs.remove(stop.id) } else { savedIDs.insert(stop.id) }
+            lastError = message(error)
+        }
+    }
+
+    func searchPlaces(_ query: String) async -> [PlaceResult]? {
+        guard let service else { return nil }
+        do { return try await service.searchPlaces(query) } catch { return nil }
+    }
+
+    /// Friends' guides (and your own), newest first: what the map and search draw from.
+    var guides: [Postcard] { (feed + myPostcards).filter(\.isGuide).sorted { $0.createdAt > $1.createdAt } }
 
     func refreshActivity() async {
         guard let service, phase == .ready else { return }

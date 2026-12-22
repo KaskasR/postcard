@@ -17,6 +17,21 @@
   `python3 -I supabase/tests/hosted.py` runs 52 against the real server with throwaway
   accounts, and deletes them afterwards. Keys come from `.secrets/` (never committed).
 
+## Trip guides (added 2026-12-22)
+
+- **Posting:** a trip's "Review stops" screen has "Share N places as a guide". It posts a trip
+  postcard with one photo per place and the places themselves (name, kind, rating, tip). Unrated
+  subway stops and tunnels start unticked.
+- **Arrivals** opens on a map of friends' latest postcards (List is one tap away and remembered).
+  Guides draw their route; "Travelling now" shows a friend whose trip is under two days old.
+- **Guides** play as a trip (the map flies place to place), group places as Eat / See / Stay /
+  Shop / Night, and every place can be saved or opened in Apple Maps.
+- **Places** (Arrivals → Places, or the bookmark on You) searches every friend's places by city or
+  name, and holds your saved list.
+- **Server:** `supabase/migrations/0003_guides.sql` adds `stops` and `saved_stops`, readable only
+  through the same friends-only rule as postcards. Places are only written by `set_stops`, for
+  your own postcards. Tests: 86 local checks, 64 on the real server.
+
 ## Known limits on the Free plan
 
 | Limit | What it means | When to act |

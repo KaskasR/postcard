@@ -5,6 +5,7 @@ enum SocialRoute: Hashable {
     case postcard(Postcard)
     case activity
     case friends
+    case places
 }
 
 /// Shared navigation targets for every screen that shows friends and postcards.
@@ -16,6 +17,7 @@ struct SocialDestinations: ViewModifier {
             case .postcard(let p): PostcardDetailView(postcard: p)
             case .activity: ActivityView()
             case .friends: FriendsView()
+            case .places: PlacesView()
             }
         }
     }
@@ -46,6 +48,7 @@ struct ArrivalsView: View {
     @State private var moreFor: Postcard?
     @State private var reportFor: Postcard?
     @State private var confirmBlock: Profile?
+    @AppStorage("arrivalsAsList") private var asList = false
 
     var body: some View {
         NavigationStack(path: $path) {
@@ -106,6 +109,13 @@ struct ArrivalsView: View {
                 if social.feed.isEmpty {
                     emptyFeed
                 } else {
+                    modeBar
+                }
+                if !social.feed.isEmpty && !asList {
+                    ArrivalsMap { p in social.markSeen(p); path.append(SocialRoute.postcard(p)) }
+                        .transition(.opacity)
+                    guidesSection
+                } else if !social.feed.isEmpty {
                     ForEach(social.feed) { p in
                         PostcardCard(postcard: p, author: social.profile(p.authorID),
                                      onOpen: { social.markSeen(p); path.append(SocialRoute.postcard(p)) },
@@ -135,6 +145,63 @@ struct ArrivalsView: View {
                 await social.refreshAll()
             }
         }
+    }
+
+    private var modeBar: some View {
+        HStack(spacing: 8) {
+            Chip(title: "Map", selected: !asList) { withAnimation(Motion.select) { asList = false } }
+            Chip(title: "List", selected: asList) { withAnimation(Motion.select) { asList = true } }
+            Spacer()
+            Button { path.append(SocialRoute.places) } label: {
+                HStack(spacing: 6) {
+                    Image(systemName: "magnifyingglass").font(.system(size: 13, weight: .bold))
+                    Text("Places").font(.system(.subheadline, design: .rounded, weight: .bold))
+                }
+                .padding(.horizontal, 14).frame(height: 36)
+                .background(Capsule().fill(Color.pcRaised))
+                .overlay(Capsule().stroke(Color.pcStroke, lineWidth: 1))
+            }
+            .buttonStyle(PressScaleStyle(scale: 0.94))
+            .foregroundStyle(.white)
+            .accessibilityLabel("Search friends' places")
+        }
+    }
+
+    /// Friends' trip guides, newest first, under the map.
+    @ViewBuilder private var guidesSection: some View {
+        let guides = social.feed.filter(\.isGuide)
+        if !guides.isEmpty {
+          // Its own container: the list below uses the same postcard ids, and a shared lazy stack would mix them up.
+          VStack(alignment: .leading, spacing: 12) {
+            SectionHeader(title: "Guides from friends")
+            ForEach(guides.prefix(6)) { p in
+                Button { social.markSeen(p); path.append(SocialRoute.postcard(p)) } label: {
+                    HStack(spacing: 12) {
+                        RemotePhoto(path: p.cover?.thumbPath ?? "")
+                            .frame(width: 58, height: 58).clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text("\(social.profile(p.authorID)?.name ?? "Friend")'s \(p.title)")
+                                .font(.system(.headline, design: .rounded, weight: .bold)).lineLimit(1)
+                            Text(guideLine(p)).font(.caption.weight(.semibold)).foregroundStyle(Color.pcSecondary).lineLimit(1)
+                        }
+                        Spacer(minLength: 0)
+                        Image(systemName: "chevron.right").font(.caption.bold()).foregroundStyle(Color.pcSecondary)
+                    }
+                    .padding(10).pcCard(radius: 20)
+                }
+                .buttonStyle(PressScaleStyle(scale: 0.98))
+                .foregroundStyle(.white)
+            }
+          }
+        }
+    }
+
+    private func guideLine(_ p: Postcard) -> String {
+        let counts = GuideSection.allCases.compactMap { s -> String? in
+            let n = p.stops.filter { $0.category.section == s }.count
+            return n > 0 ? "\(n) \(s.rawValue.lowercased())" : nil
+        }
+        return ([p.startDate.pcRange(to: p.endDate)] + counts.prefix(3)).joined(separator: " · ")
     }
 
     private var header: some View {

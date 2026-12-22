@@ -21,6 +21,7 @@ struct HomeView: View {
             .navigationDestination(for: TripRoute.self) { TripDetailView(route: $0) }
             .navigationDestination(for: AllTripsRoute.self) { _ in TripEditorView(isSheet: false) }
         }
+        .preference(key: YouDepthKey.self, value: path.count)
     }
 
     @ViewBuilder private func content(_ tl: TravelTimeline) -> some View {

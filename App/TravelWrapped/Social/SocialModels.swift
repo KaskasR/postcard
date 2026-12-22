@@ -131,19 +131,21 @@ struct Postcard: Codable, Identifiable, Hashable, Sendable {
     var startDate: Date
     var endDate: Date
     var photos: [PostcardPhoto]
+    var stops: [GuideStop] = []
     var reactions: [ReactionCount]
     var myReaction: ReactionKind?
     var replyCount: Int
 
     enum CodingKeys: String, CodingKey {
-        case id, kind, title, caption, place, photos, reactions
+        case id, kind, title, caption, place, photos, reactions, stops
         case authorID = "author_id", createdAt = "created_at", startDate = "start_date", endDate = "end_date"
         case myReaction = "my_reaction", replyCount = "reply_count"
     }
 
     init(id: UUID, authorID: UUID, kind: PostcardKind, title: String, caption: String, place: String, createdAt: Date,
          startDate: Date, endDate: Date, photos: [PostcardPhoto], reactions: [ReactionCount] = [], myReaction: ReactionKind? = nil,
-         replyCount: Int = 0) {
+         replyCount: Int = 0, stops: [GuideStop] = []) {
+        self.stops = stops
         self.id = id; self.authorID = authorID; self.kind = kind; self.title = title; self.caption = caption
         self.place = place; self.createdAt = createdAt; self.startDate = startDate; self.endDate = endDate
         self.photos = photos; self.reactions = reactions; self.myReaction = myReaction; self.replyCount = replyCount
@@ -161,6 +163,7 @@ struct Postcard: Codable, Identifiable, Hashable, Sendable {
         startDate = try c.decodeIfPresent(Date.self, forKey: .startDate) ?? createdAt
         endDate = try c.decodeIfPresent(Date.self, forKey: .endDate) ?? createdAt
         photos = (try c.decodeIfPresent([PostcardPhoto].self, forKey: .photos) ?? []).sorted { $0.position < $1.position }
+        stops = ((try? c.decodeIfPresent([GuideStop].self, forKey: .stops)) ?? []).sorted { $0.position < $1.position }
         reactions = try c.decodeIfPresent([ReactionCount].self, forKey: .reactions) ?? []
         myReaction = try? c.decodeIfPresent(ReactionKind.self, forKey: .myReaction)
         replyCount = try c.decodeIfPresent(Int.self, forKey: .replyCount) ?? 0
@@ -257,6 +260,7 @@ struct PostcardDraft: Sendable {
     var place: String
     var photos: [DraftPhoto]
     var neighbourhoodOnly: Bool
+    var stops: [StopDraft] = []
 }
 
 /// Rounds a location to about a kilometre, for "neighbourhood only" pins.

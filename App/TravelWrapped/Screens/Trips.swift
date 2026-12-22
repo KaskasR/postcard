@@ -99,6 +99,11 @@ struct TripEditorView: View {
     }
 
     private var header: some View {
+        VStack(alignment: .leading, spacing: 10) {
+        if !isSheet {
+            CircleIconButton(systemName: "chevron.left") { dismiss() }
+                .accessibilityLabel("Back")
+        }
         HStack(alignment: .firstTextBaseline) {
             VStack(alignment: .leading, spacing: 4) {
                 Text(isSheet ? "Edit trips" : "Trips").font(.pcDisplay(34))
@@ -109,6 +114,7 @@ struct TripEditorView: View {
             if isSheet {
                 Button("Done") { dismiss() }.font(.system(.headline, design: .rounded, weight: .bold)).foregroundStyle(Color.pcLilac)
             }
+        }
         }
         .padding(.top, isSheet ? 20 : 8).padding(.bottom, 4)
     }

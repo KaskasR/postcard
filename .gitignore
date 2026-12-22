@@ -10,3 +10,4 @@ design/reference/ui-reference.png
 demo/*.mp4
 # Agent worktrees and local Claude settings
 .claude/
+.secrets/

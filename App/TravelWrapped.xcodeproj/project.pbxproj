@@ -173,9 +173,11 @@
 				CURRENT_PROJECT_VERSION = 1;
 				DEVELOPMENT_TEAM = LTXSGKLHMC;
 				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = PostcardInfo.plist;
 				INFOPLIST_KEY_CFBundleDisplayName = Postcard;
+				INFOPLIST_KEY_NSCameraUsageDescription = "Scan a friend's Postcard QR code to add them.";
 				INFOPLIST_KEY_NSPhotoLibraryAddUsageDescription = "Save your travel video to your library.";
-				INFOPLIST_KEY_NSPhotoLibraryUsageDescription = "Postcard reads only where and when your photos were taken to find your trips. Your photos never leave your phone.";
+				INFOPLIST_KEY_NSPhotoLibraryUsageDescription = "Postcard reads where and when your photos were taken to find your trips. Photos only leave your phone when you choose to post them to friends.";
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
 				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
 				INFOPLIST_KEY_UISupportedInterfaceOrientations = UIInterfaceOrientationPortrait;
@@ -202,9 +204,11 @@
 				CURRENT_PROJECT_VERSION = 1;
 				DEVELOPMENT_TEAM = LTXSGKLHMC;
 				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = PostcardInfo.plist;
 				INFOPLIST_KEY_CFBundleDisplayName = Postcard;
+				INFOPLIST_KEY_NSCameraUsageDescription = "Scan a friend's Postcard QR code to add them.";
 				INFOPLIST_KEY_NSPhotoLibraryAddUsageDescription = "Save your travel video to your library.";
-				INFOPLIST_KEY_NSPhotoLibraryUsageDescription = "Postcard reads only where and when your photos were taken to find your trips. Your photos never leave your phone.";
+				INFOPLIST_KEY_NSPhotoLibraryUsageDescription = "Postcard reads where and when your photos were taken to find your trips. Photos only leave your phone when you choose to post them to friends.";
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
 				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
 				INFOPLIST_KEY_UISupportedInterfaceOrientations = UIInterfaceOrientationPortrait;

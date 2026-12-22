@@ -32,6 +32,7 @@ struct TripsView: View {
 }
 
 struct RemovedBinRoute: Hashable {}
+struct AllTripsRoute: Hashable {}
 
 /// The list of detected trips, with "Not my trip" on every row and the removed-trips bin at
 /// the bottom. Used as the Trips tab and as the "Edit trips" sheet from the video.

@@ -184,10 +184,10 @@ struct PCTabBar: View {
     @Binding var tab: AppModel.Tab
     @Namespace private var selection
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    private let items: [(AppModel.Tab, String, String)] = [
-        (.home, "house.fill", "Home"), (.explore, "globe.americas.fill", "Globe"),
-        (.trips, "suitcase.fill", "Trips"), (.passport, "book.closed.fill", "Passport"),
-        (.settings, "slider.horizontal.3", "Settings"),
+    var badge = 0
+    private let items: [(AppModel.Tab, PMIcon.Kind, String)] = [
+        (.arrivals, .arrivals, "Arrivals"), (.explore, .globe, "Globe"),
+        (.you, .passport, "You"), (.settings, .settings, "Settings"),
     ]
     var body: some View {
         HStack(spacing: 4) {
@@ -196,20 +196,23 @@ struct PCTabBar: View {
                 Button {
                     withAnimation(reduceMotion ? .easeOut(duration: 0.15) : .spring(response: 0.32, dampingFraction: 0.78)) { tab = item.0 }
                 } label: {
-                    Image(systemName: item.1)
-                        .font(.system(size: 18, weight: .semibold))
-                        .foregroundStyle(selected ? Color.pcInk : Color.white.opacity(0.75))
-                        .symbolEffect(.bounce.down, value: selected && !reduceMotion)
-                        .frame(width: 50, height: 50)
-                        .background {
-                            if selected {
-                                Circle().fill(Color.white).matchedGeometryEffect(id: "tab", in: selection)
+                    PMIcon(kind: item.1, size: 23, color: selected ? Color.pcInk : Color.white.opacity(0.78), lineWidth: 2)
+                        .scaleEffect(selected && !reduceMotion ? 1.06 : 1)
+                        .frame(width: 58, height: 50)
+                        .overlay(alignment: .topTrailing) {
+                            if item.0 == .arrivals, badge > 0, !selected {
+                                Circle().fill(Color.pcPink).frame(width: 9, height: 9).offset(x: -12, y: 10)
                             }
                         }
-                        .contentShape(Circle())
+                        .background {
+                            if selected {
+                                Capsule().fill(Color.white).matchedGeometryEffect(id: "tab", in: selection)
+                            }
+                        }
+                        .contentShape(Capsule())
                 }
                 .buttonStyle(.plain)
-                .accessibilityLabel(item.2)
+                .accessibilityLabel(item.0 == .arrivals && badge > 0 ? "\(item.2), new activity" : item.2)
                 .accessibilityAddTraits(selected ? .isSelected : [])
                 .frame(maxWidth: .infinity)
             }

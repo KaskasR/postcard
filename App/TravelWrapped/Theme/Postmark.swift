@@ -5,7 +5,7 @@ import SwiftUI
 // round caps and joins. SF Symbols stay for system chrome (chevrons, close).
 
 struct PMIcon: View {
-    enum Kind: CaseIterable { case postcard, stamp, passport, boardingPass, arrivals, wish, beenHere, save, invite, qr, homeBase, plane, safe, bell, reply, settings, friends }
+    enum Kind: CaseIterable { case postcard, stamp, passport, boardingPass, arrivals, wish, beenHere, save, invite, qr, homeBase, plane, safe, bell, reply, settings, friends, globe }
     let kind: Kind
     var size: CGFloat = 24
     var color: Color = .white
@@ -75,6 +75,9 @@ struct PMShape: Shape {
             dot(8.5, 11.5); dot(12, 11.5); dot(15.5, 11.5)
         case .settings:
             m(4, 7); l(20, 7); m(4, 17); l(20, 17); circ(9, 7, 2.3); circ(15, 17, 2.3)
+        case .globe:
+            circ(12, 12, 9); p.addEllipse(in: CGRect(x: 8 * s, y: 3 * s, width: 8 * s, height: 18 * s))
+            m(3, 12); l(21, 12); m(5, 7.5); q(19, 7.5, 12, 9.3); m(5, 16.5); q(19, 16.5, 12, 14.7)
         case .friends:
             circ(9, 8.5, 3.3); m(3, 19.5); q(15, 19.5, 9, 12.5); circ(16.5, 9.5, 2.6); m(15.5, 14); q(21, 19, 20.5, 14)
         }

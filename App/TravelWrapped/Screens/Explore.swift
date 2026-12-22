@@ -11,6 +11,8 @@ struct ExploreView: View {
     @AppStorage("mapLastFlat") private var lastFlatRaw = MapLook.dark.rawValue
     @AppStorage("mapLastGlobe") private var lastGlobeRaw = MapLook.satellite.rawValue
     @AppStorage("mapShowLines") private var showLines = true
+    @AppStorage("globeFriends") private var friendsMode = false
+    @Namespace private var modeNS
     @State private var controller = PhotoMapController()
     @State private var groups: [PhotoGroup] = []
     @State private var groupsKey = ""
@@ -26,7 +28,9 @@ struct ExploreView: View {
     var body: some View {
         ZStack(alignment: .top) {
             Color.black.ignoresSafeArea()
-            if !groupsKey.isEmpty {
+            if friendsMode {
+                FriendsMapView(globe: look.isGlobe)
+            } else if !groupsKey.isEmpty {
                 PhotoMapView(groups: groups, groupsKey: groupsKey, lines: showLines ? lines : [],
                              linesKey: linesKey + (showLines ? "" : "-off"), places: placePins, placesKey: groupsKey,
                              look: look, start: homeCoordinate, controller: controller,
@@ -34,8 +38,14 @@ struct ExploreView: View {
                              onPlace: { id in selection = PlaceSelection(id: id) })
                 .ignoresSafeArea()
             }
-            header
+            VStack(spacing: 8) {
+                if !friendsMode { header.transition(.move(edge: .top).combined(with: .opacity)) }
+                modeSwitch
+            }
+            .padding(.top, friendsMode ? 6 : 0)
+            .animation(Motion.select, value: friendsMode)
         }
+        .sensoryFeedback(.selection, trigger: friendsMode)
         .task(id: "\(model.scopeKey)-\(model.revision)") { buildPhotos() }
         .task(id: "\(model.revision)-\(model.reelOptions.palette.rawValue)-\(model.reelOptions.separateTrails)") { buildLines() }
         .sheet(item: $picked) { p in
@@ -109,6 +119,35 @@ struct ExploreView: View {
     private func select(_ id: Int) {
         if let c = model.place(id)?.center { controller.fly(to: c, distance: id == model.timeline?.homePlaceID ? 120_000 : 80_000) }
         selection = PlaceSelection(id: id)
+    }
+
+    /// Me: your photos and travel lines. Friends: their postcards. (Lines only make sense for you.)
+    private var modeSwitch: some View {
+        HStack(spacing: 2) {
+            ForEach([false, true], id: \.self) { friends in
+                Button {
+                    friendsMode = friends
+                } label: {
+                    HStack(spacing: 6) {
+                        PMIcon(kind: friends ? .friends : .homeBase, size: 16, color: friendsMode == friends ? .pcInk : .white)
+                        Text(friends ? "Friends" : "Me").font(.system(.subheadline, design: .rounded, weight: .bold))
+                    }
+                    .foregroundStyle(friendsMode == friends ? Color.pcInk : .white)
+                    .padding(.horizontal, 16).frame(height: 38)
+                    .background {
+                        if friendsMode == friends { Capsule().fill(Color.white).matchedGeometryEffect(id: "mode", in: modeNS) }
+                    }
+                    .contentShape(Capsule())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(friends ? "Friends' postcards" : "My map")
+                .accessibilityAddTraits(friendsMode == friends ? .isSelected : [])
+            }
+        }
+        .padding(4)
+        .background(Capsule().fill(Color.pcInk.opacity(0.55)))
+        .background(.ultraThinMaterial, in: Capsule())
+        .overlay(Capsule().stroke(Color.white.opacity(0.12), lineWidth: 1))
     }
 
     private var header: some View {

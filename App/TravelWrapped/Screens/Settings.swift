@@ -3,6 +3,11 @@ import TripCore
 
 struct SettingsView: View {
     @Environment(AppModel.self) private var model
+    @Environment(SocialStore.self) private var social
+    @State private var editingPassport = false
+    @State private var confirmSignOut = false
+    @State private var confirmDelete = false
+    @State private var deleting = false
     @AppStorage(GlobeStyle.storageKey) private var styleRaw = GlobeStyle.satellite.rawValue
     @State private var radius: Double = 200
     @State private var confirmReset = false
@@ -17,6 +22,8 @@ struct SettingsView: View {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 22) {
                         Text("Settings").font(.pcDisplay(34)).padding(.top, 8)
+
+                        account
 
                         SectionHeader(title: "Video globe")
                         LazyVGrid(columns: columns, spacing: 12) {
@@ -65,7 +72,7 @@ struct SettingsView: View {
 
                         VStack(alignment: .leading, spacing: 8) {
                             Label("Private by design", systemImage: "lock.fill").font(.headline)
-                            Text("Postcard reads only the date and location of your photos, on your phone. Photos are shown straight from your library and never uploaded. To draw road routes and sharp close-up maps for short trips, the areas you travelled are sent to Apple Maps (no photos, no account).")
+                            Text("Postcard finds your trips on your phone, from the date and location of your photos. Photos only leave your phone when you send a postcard, and then only the ones you picked, without their hidden details (camera, exact time). Postcards are visible to the friends you add and no one else. To draw road routes and close-up maps, the areas you travelled are sent to Apple Maps (no photos, no account).")
                                 .font(.caption).foregroundStyle(Color.pcSecondary)
                             Button("Map & image credits") { showCredits = true }.font(.caption.weight(.semibold)).foregroundStyle(Color.pcLilac)
                         }
@@ -86,12 +93,86 @@ struct SettingsView: View {
                 .scrollIndicators(.hidden)
             }
             .toolbar(.hidden, for: .navigationBar)
+            .modifier(SocialDestinations())
         }
         .onAppear { radius = model.homeRadiusKm }
         .confirmationDialog("Start over?", isPresented: $confirmReset, titleVisibility: .visible) {
             Button("Forget this scan", role: .destructive) { model.reset() }
         } message: { Text("Your photos are not touched. Postcard just forgets the trips it found.") }
+        .sheet(isPresented: $editingPassport) {
+            NavigationStack {
+                CreatePassportView(editing: social.me)
+                    .navigationTitle("Edit passport").navigationBarTitleDisplayMode(.inline)
+                    .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { editingPassport = false } } }
+            }
+        }
+        .confirmationDialog("Sign out of Postcard?", isPresented: $confirmSignOut, titleVisibility: .visible) {
+            Button("Sign out", role: .destructive) { Task { await social.signOut() } }
+        } message: { Text("Your postcards stay on your account. Your trips and stats stay on this phone.") }
+        .alert("Delete your account?", isPresented: $confirmDelete) {
+            Button("Delete forever", role: .destructive) {
+                Task { deleting = true; _ = await social.deleteAccount(); deleting = false }
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("This deletes your passport, every postcard and photo you've sent, your replies and your friends list from our server, right away. It can't be undone. Your trips and photos on this phone aren't touched.")
+        }
         .sheet(isPresented: $showCredits) { CreditsView().presentationDetents([.medium]).presentationBackground(Color.pcInk) }
+    }
+
+    @ViewBuilder private var account: some View {
+        SectionHeader(title: "Account")
+        VStack(spacing: 0) {
+            switch social.phase {
+            case .ready:
+                if let me = social.me {
+                    Button { editingPassport = true } label: {
+                        HStack(spacing: 12) {
+                            AvatarView(profile: me, size: 44)
+                            VStack(alignment: .leading, spacing: 1) {
+                                Text(me.name).font(.system(.headline, design: .rounded, weight: .bold))
+                                Text("@\(me.username) · Edit passport").font(.caption).foregroundStyle(Color.pcSecondary)
+                            }
+                            Spacer()
+                            Image(systemName: "chevron.right").font(.caption.bold()).foregroundStyle(Color.pcSecondary)
+                        }
+                        .padding(14).contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    Divider().overlay(Color.pcStroke)
+                }
+                NavigationLink(value: SocialRoute.friends) {
+                    HStack(spacing: 12) {
+                        PMIcon(kind: .friends, size: 18, color: .pcLime)
+                        Text("Friends")
+                        Spacer()
+                        Text("\(social.friends.count)").foregroundStyle(Color.pcSecondary)
+                        Image(systemName: "chevron.right").font(.caption.bold()).foregroundStyle(Color.pcSecondary)
+                    }
+                    .font(.system(.subheadline, design: .rounded, weight: .semibold))
+                    .padding(14).contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                Divider().overlay(Color.pcStroke)
+                if social.isDemo {
+                    row("xmark.circle", "Leave sample friends", tint: .pcLime) { Task { await social.leaveDemo() } }
+                } else {
+                    row("rectangle.portrait.and.arrow.right", "Sign out", tint: .pcLilac) { confirmSignOut = true }
+                    Divider().overlay(Color.pcStroke)
+                    row("trash", deleting ? "Deleting…" : "Delete account", tint: .red) { confirmDelete = true }
+                }
+            case .needsProfile:
+                row("person.crop.circle.badge.plus", "Finish your passport", tint: .pcLime) { model.tab = .arrivals }
+                Divider().overlay(Color.pcStroke)
+                row("rectangle.portrait.and.arrow.right", "Sign out", tint: .pcLilac) { Task { await social.signOut() } }
+            case .signedOut, .loading:
+                row("person.crop.circle", "Sign in to share with friends", tint: .pcLime) { model.tab = .arrivals }
+            case .unavailable:
+                Text("Friends aren't available in this version.").font(.subheadline).foregroundStyle(Color.pcSecondary).padding(14)
+            }
+        }
+        .foregroundStyle(.white)
+        .pcCard(radius: 22)
     }
 
     private func row(_ icon: String, _ title: String, tint: Color, action: @escaping () -> Void) -> some View {

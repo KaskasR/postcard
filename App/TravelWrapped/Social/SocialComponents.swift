@@ -7,18 +7,22 @@ import MapKit
 struct AvatarView: View {
     let profile: Profile?
     var size: CGFloat = 44
+    var square = false
     var body: some View {
+        let shape = AnyShape(square ? AnyShape(RoundedRectangle(cornerRadius: size * 0.16, style: .continuous)) : AnyShape(Circle()))
         ZStack {
-            Circle().fill(profile?.color.color ?? Color.pcRaised)
+            shape.fill(Color.white.opacity(0.06))
+            shape.fill(profile?.color.color.opacity(0.9) ?? Color.pcRaised)
             Text(profile?.initials ?? "")
                 .font(.system(size: size * 0.38, weight: .heavy, design: .rounded))
                 .foregroundStyle(profile?.color.accent ?? .white)
             if let path = profile?.avatarPath, !path.hasPrefix("local:") {
-                RemotePhoto(path: path).clipShape(Circle())
+                RemotePhoto(path: path).clipShape(shape)
             }
         }
         .frame(width: size, height: size)
-        .overlay(Circle().stroke(Color.white.opacity(0.12), lineWidth: 1))
+        .clipShape(shape)
+        .overlay(shape.stroke(Color.white.opacity(0.14), lineWidth: 1))
         .accessibilityLabel(profile?.name ?? "")
     }
 }

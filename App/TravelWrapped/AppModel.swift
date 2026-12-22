@@ -15,10 +15,10 @@ final class AppModel {
         case ready
     }
 
-    enum Tab: Hashable { case home, explore, trips, passport, settings }
+    enum Tab: Hashable { case arrivals, explore, you, settings }
 
     var phase: Phase = .onboarding
-    var tab: Tab = .home
+    var tab: Tab = .arrivals
     /// The year on show, or `AppModel.allYears` (0) for every photo ever.
     var year = Calendar.current.component(.year, from: Date()) {
         didSet { Date.pcRangeShowsYear = year == Self.allYears }
@@ -233,7 +233,7 @@ final class AppModel {
         await reanalyze()
         save()
         phase = .ready
-        tab = .home
+        tab = .arrivals
         if !reviewQueue.isEmpty { showReview = true }
     }
 
@@ -246,7 +246,7 @@ final class AppModel {
         clearEdits()
         await reanalyze()
         phase = .ready
-        tab = .home
+        tab = .arrivals
     }
 
     private func clearEdits() {

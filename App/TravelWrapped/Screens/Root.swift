@@ -4,11 +4,27 @@ import TripCore
 @main
 struct PostcardApp: App {
     @State private var model = AppModel()
+    @State private var social = SocialStore()
+    @Environment(\.scenePhase) private var scenePhase
+    @State private var lastRefresh = Date()
     var body: some Scene {
         WindowGroup {
-            RootView().environment(model).preferredColorScheme(.dark).tint(.pcLilac)
+            RootView().environment(model).environment(social).preferredColorScheme(.dark).tint(.pcLilac)
+                .onOpenURL { url in
+                    Task {
+                        if InviteLink.token(from: url) != nil { model.tab = .arrivals }
+                        await social.handleLink(url)
+                        if social.phase == .ready || social.phase == .needsProfile { model.tab = .arrivals }
+                    }
+                }
+                .onChange(of: scenePhase) { _, phase in
+                    guard phase == .active, social.phase == .ready, Date().timeIntervalSince(lastRefresh) > 60 else { return }
+                    lastRefresh = Date()
+                    Task { await social.refreshAll() }
+                }
                 .task {
                     let args = ProcessInfo.processInfo.arguments
+                    Task { await social.start(demo: (args.contains("-demo") && !args.contains("-realFriends")) || args.contains("-demoFriends")) }
                     if let i = args.firstIndex(of: "-renderFrames"), i + 1 < args.count {
                         await FrameDump.run(to: URL(fileURLWithPath: args[i + 1]))
                     } else if args.contains("-demo") {
@@ -16,14 +32,15 @@ struct PostcardApp: App {
                     } else {
                         await PhotoStats.shared.refresh()
                     }
-                    // UI-testing shortcuts: -tab explore|trips|passport|settings, -reel, -review
+                    // UI-testing shortcuts: -tab arrivals|explore|you|year|stamps|settings, -reel, -review
                     if let i = args.firstIndex(of: "-tab"), i + 1 < args.count {
                         switch args[i + 1] {
                         case "explore": model.tab = .explore
-                        case "trips": model.tab = .trips
-                        case "passport": model.tab = .passport
+                        case "you": model.tab = .you; UserDefaults.standard.set(YouView.Page.postcards.rawValue, forKey: "youPage")
+                        case "year", "trips": model.tab = .you; UserDefaults.standard.set(YouView.Page.year.rawValue, forKey: "youPage")
+                        case "stamps", "passport": model.tab = .you; UserDefaults.standard.set(YouView.Page.passport.rawValue, forKey: "youPage")
                         case "settings": model.tab = .settings
-                        default: break
+                        default: model.tab = .arrivals
                         }
                     }
                     if args.contains("-reel") { model.showReel = true }
@@ -68,20 +85,25 @@ struct RootView: View {
 
 struct MainTabs: View {
     @Environment(AppModel.self) private var model
+    @Environment(SocialStore.self) private var social
     var body: some View {
         @Bindable var model = model
         ZStack(alignment: .bottom) {
             Group {
                 switch model.tab {
-                case .home: HomeView()
+                case .arrivals: ArrivalsView()
                 case .explore: ExploreView()
-                case .trips: TripsView()
-                case .passport: PassportView()
+                case .you: YouView()
                 case .settings: SettingsView()
                 }
             }
             .transition(.opacity)
-            PCTabBar(tab: $model.tab).padding(.bottom, 6)
+            VStack(spacing: 8) {
+                SocialToast()
+                Spacer()
+            }
+            .padding(.top, 4)
+            PCTabBar(tab: $model.tab, badge: social.unreadActivity).padding(.bottom, 6).ignoresSafeArea(.keyboard)
         }
     }
 }
@@ -196,7 +218,7 @@ struct ScanningView: View {
             }
             Text(message).font(.system(.headline, design: .rounded)).multilineTextAlignment(.center)
                 .contentTransition(.opacity)
-            Text("Only dates and locations are read. Nothing leaves your phone.")
+            Text("Only dates and locations are read, on your phone.")
                 .font(.system(.footnote, design: .rounded)).foregroundStyle(Color.pcSecondary)
                 .multilineTextAlignment(.center)
             Spacer()

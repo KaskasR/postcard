@@ -54,7 +54,7 @@ final class SocialStore {
     func start(demo: Bool) async {
         if demo {
             service = DemoSocialService.shared
-        } else if service == nil {
+        } else if service == nil || service?.isDemo == true {
             service = SupabaseService()
         }
         guard let service else { phase = .unavailable; return }
@@ -104,7 +104,16 @@ final class SocialStore {
         if await run({ try await $0.signInForTesting(email: email, password: password) }) { await loadMe() }
     }
 
+    /// Back from sample friends to the real server.
+    func leaveDemo() async {
+        clear()
+        service = SupabaseService()
+        phase = .loading
+        await start(demo: false)
+    }
+
     func signOut() async {
+        if isDemo { await leaveDemo(); return }
         await service?.signOut()
         clear()
         phase = service == nil ? .unavailable : .signedOut
@@ -306,7 +315,7 @@ final class SocialStore {
     func markSeen(_ postcard: Postcard) {
         guard !seen.contains(postcard.id) else { return }
         seen.insert(postcard.id)
-        UserDefaults.standard.set(seen.map(\.uuidString).suffix(2000), forKey: "seenPostcards")
+        UserDefaults.standard.set(Array(seen.map(\.uuidString).suffix(2000)), forKey: "seenPostcards")
     }
 
     /// Friends in the bubble row: those with something new first, newest first.
@@ -338,7 +347,7 @@ final class SocialStore {
             }
             let card = try await service.post(draft, images: images)
             myPostcards.insert(card, at: 0)
-            Posted.markShared(draft.photos.map(\.id))
+            if !service.isDemo { Posted.markShared(draft.photos.map(\.id)) }
             toast = friends.isEmpty ? "Postcard saved to your profile" : "Sent to \(friends.count) friend\(friends.count == 1 ? "" : "s")"
             return true
         } catch {

@@ -19,6 +19,7 @@ struct HomeView: View {
             }
             .toolbar(.hidden, for: .navigationBar)
             .navigationDestination(for: TripRoute.self) { TripDetailView(route: $0) }
+            .navigationDestination(for: AllTripsRoute.self) { _ in TripEditorView(isSheet: false) }
         }
     }
 
@@ -43,7 +44,7 @@ struct HomeView: View {
                     .padding(.horizontal, -20)
                 }
                 if !trips.isEmpty {
-                    SectionHeader(title: "Your trips", action: "See all") { model.tab = .trips }
+                    SectionHeader(title: "Your trips", action: "See all") { path.append(AllTripsRoute()) }
                     ScrollView(.horizontal, showsIndicators: false) {
                         HStack(spacing: 12) {
                             ForEach(trips) { t in
@@ -65,8 +66,7 @@ struct HomeView: View {
 
     private var header: some View {
         HStack(spacing: 10) {
-            Image("postcard-mark").renderingMode(.template).resizable().scaledToFit().frame(height: 26)
-            Image("postcard-wordmark").renderingMode(.template).resizable().scaledToFit().frame(height: 20)
+            Text(model.isAllYears ? "All years" : "Your \(String(model.year))").font(.pcDisplay(26))
             Spacer()
             if model.isDemo {
                 Text("SAMPLE").font(.caption2.weight(.heavy)).foregroundStyle(Color.pcInk)

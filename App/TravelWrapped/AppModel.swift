@@ -120,6 +120,13 @@ final class AppModel {
     }
 
     /// Identifies what's on show, for caches keyed by scope ("2026", "all", "demo").
+    /// A trip's photos away from home, for stop detection (Review stops).
+    func tripPoints(_ trip: Trip) -> [PhotoPoint] {
+        guard let tl = timeline else { return [] }
+        let ids = Set(tl.visits(in: trip).filter { $0.placeID != tl.homePlaceID }.flatMap(\.photoIDs))
+        return points.filter { ids.contains($0.id) }
+    }
+
     var scopeKey: String { isDemo ? "demo" : isAllYears ? "all" : String(year) }
 
     var story: Story? { story(options: ReelOptions.current) }

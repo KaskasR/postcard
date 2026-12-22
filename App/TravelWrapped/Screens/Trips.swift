@@ -250,6 +250,7 @@ struct TripDetailView: View {
     @State private var viewer: PhotoViewerItem?
     @State private var choosing: Visit?
     @State private var confirmRemove = false
+    @State private var reviewStops = false
 
     var body: some View {
         ZStack {
@@ -286,6 +287,13 @@ struct TripDetailView: View {
                 .presentationCornerRadius(30)
         }
         .fullScreenCover(item: $viewer) { PhotoViewer(item: $0) }
+        .fullScreenCover(isPresented: $reviewStops) {
+            if let trip = model.trip(matching: route) {
+                ReviewStopsView(key: "\(model.scopeKey)-\(Int(trip.start.timeIntervalSince1970))",
+                                title: model.timeline.flatMap { tl in Insights.trips(tl, picks: model.pickedPhotos, label: { model.label($0) }).first { $0.id == trip.id }?.title } ?? "This trip",
+                                points: model.tripPoints(trip))
+            }
+        }
     }
 
     private func content(_ tl: TravelTimeline, trip: Trip, summary: TripSummary) -> some View {
@@ -315,6 +323,22 @@ struct TripDetailView: View {
                     Button { postcard = true } label: { Label("Postcard", systemImage: "envelope.fill") }
                         .buttonStyle(PCAccentButtonStyle())
                 }
+                Button { reviewStops = true } label: {
+                    HStack(spacing: 12) {
+                        PMIcon(kind: .beenHere, size: 24, color: .pcLime)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("Review stops").font(.system(.headline, design: .rounded)).foregroundStyle(.white)
+                            Text("Which restaurants, sights and hotels you went to")
+                                .font(.caption).foregroundStyle(Color.pcSecondary)
+                        }
+                        Spacer()
+                        Image(systemName: "chevron.right").font(.system(size: 13, weight: .bold)).foregroundStyle(Color.pcSecondary)
+                    }
+                    .padding(14)
+                    .pcCard(radius: 22)
+                }
+                .buttonStyle(PressScaleStyle())
+                .accessibilityLabel("Review stops")
                 HStack(spacing: 10) {
                     StatTile(value: "\(Int(summary.km).formatted())", label: "km", systemImage: "point.topleft.down.to.point.bottomright.curvepath.fill", tint: .pcLilac)
                     StatTile(value: "\(summary.destinations.count)", label: summary.destinations.count == 1 ? "stop" : "stops", systemImage: "mappin.and.ellipse", tint: .pcPink)
